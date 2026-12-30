@@ -1,0 +1,62 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ajan Ofisi</title>
+<link rel="stylesheet" href="/static/ofis.css">
+</head>
+<body>
+<header>
+  <h1>Ajan Ofisi</h1>
+  <span id="durum" class="durum">Bağlanıyor</span>
+  <label class="modelSec"><span>Ofisin modeli</span><select id="model"></select></label>
+  <button id="yeni" type="button">Ajan ekle</button>
+</header>
+<main>
+  <div class="sol">
+    <form id="isForm">
+      <textarea id="istek" rows="2" required minlength="3" aria-label="Ofise verilecek iş" placeholder="Ofise bir iş ver. Örneğin: Küçük bir kafe için üç sadakat programı fikri bul, karşılaştır ve bir sayfalık öneri yaz."></textarea>
+      <button class="ana" id="gonder">İşi ver</button>
+      <button type="button" id="durdur" hidden>Durdur</button>
+    </form>
+    <p id="uyari" role="alert" hidden></p>
+
+    <section class="oda" aria-label="Ofis">
+      <div class="duvar">
+        <div class="pencere" aria-hidden="true"><i></i><i></i><svg viewBox="0 0 240 110" preserveAspectRatio="xMidYMax slice">
+        <circle class="gun" cx="192" cy="26" r="11"/>
+        <path class="bina" d="M0 110V72h26v-14h30v20h18V44h32v34h22V62h34v-12h8v12h12v18h20V54h38v56z"/>
+        <path class="cam" d="M34 66h5v6h-5zM45 80h5v6h-5zM82 54h5v6h-5zM93 68h5v6h-5zM82 84h5v6h-5zM138 72h5v6h-5zM150 88h5v6h-5zM210 64h5v6h-5zM222 80h5v6h-5zM8 84h5v6H8z"/>
+        <path class="kayit" d="M116.5 0h7v110h-7z"/></svg></div>
+        <div class="tahta"><h2>Plan</h2><ol id="plan"></ol></div>
+        <div id="mudurYeri"></div>
+      </div>
+      <div class="zemin" id="masalar"></div>
+    </section>
+
+    <section class="teslim" id="rapor" hidden>
+      <div class="teslimBas"><h2>Teslim</h2><div id="dosyalar"></div><button type="button" id="kopyala">Metni kopyala</button></div>
+      <article id="raporMetin"></article>
+    </section>
+  </div>
+  <aside>
+    <section><h2>Ofiste olanlar</h2><ul id="akis"><li class="bos">Bir iş verdiğinde adımlar burada görünür.</li></ul></section>
+    <section><h2>Önceki işler</h2><div id="gecmis"></div></section>
+  </aside>
+</main>
+
+<dialog id="pencere" aria-labelledby="pBaslik"><form id="ajanForm">
+  <div class="pBas"><span id="pYuz"></span><h2 id="pBaslik"></h2></div>
+  <div class="ikili"><label>Ad<input name="ad" required maxlength="40"></label><label>Simge<input name="simge" maxlength="16"></label></div>
+  <label>Rol<input name="rol" required maxlength="120" placeholder="Müşteri Destek Uzmanı"></label>
+  <label>Hedef<textarea name="hedef" rows="2" required maxlength="1000" placeholder="Bu ajan neyi başarmalı?"></textarea></label>
+  <label>Karakter ve çalışma kuralları<textarea name="gecmis" rows="3" required maxlength="4000" placeholder="Nasıl çalışır, nelere dikkat eder?"></textarea></label>
+  <fieldset id="aracAlani"><legend>Araçlar</legend><div id="aracSecim"></div></fieldset>
+  <label>Model<select name="model"></select></label>
+  <p id="pHata" role="alert"></p>
+  <div class="dugmeler"><button type="button" class="sil" id="sil">Ajanı sil</button><button type="button" id="vazgec">Vazgeç</button><button class="ana">Kaydet</button></div>
+</form></dialog>
+<script src="/static/ofis.js"></script>
+</body>
+</html>
