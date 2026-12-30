@@ -2,7 +2,9 @@
 import asyncio
 import json
 import re
-
+import threading
+import time
+from contextlib import asynccontextmanager
 from typing import Literal
 
 from . import ayarlar, stok
@@ -15,7 +17,14 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 from .ayarlar import ARACLAR, KOK, Ekip, ekip_oku, ekip_yaz, model_sec, modeller, varsayilan_model
 from .motor import Ofis
 
-app = FastAPI(title="Ajan Ofisi")
+
+@asynccontextmanager
+async def omur(_):
+    threading.Thread(target=otomatik_dongu, daemon=True).start()
+    yield
+
+
+app = FastAPI(title="Ajan Ofisi", lifespan=omur)
 app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost", "testserver"])
 app.mount("/static", StaticFiles(directory=KOK / "static"), name="static")
 ofis = Ofis()
@@ -231,3 +240,26 @@ def stok_fikir_karar(kimlik: str, k: FikirKarar):
     except (ValueError, OSError) as e:
         raise HTTPException(422, str(e))
     return {"tamam": True}
+
+
+def otomatik_fikir_baslat() -> bool:
+    ekip, plan = stok.ekip_plani()
+    return bool(ofis.baslat("Art Stock: haftalık otomatik fikirler", ekip, plan, stok.otomatik_fikir_bitti))
+
+
+def otomatik_dongu():
+    while True:
+        time.sleep(60)
+        try:
+            stok.otomatik_tur(time.time(), otomatik_fikir_baslat, denetim.baslat)
+        except Exception as e:
+            print(f"Otomatik düzen hatası: {e}", flush=True)
+
+
+class Otomatik(BaseModel):
+    acik: bool
+
+
+@app.put("/api/stok/otomatik")
+def stok_otomatik(o: Otomatik):
+    return stok.otomatik_yaz(acik=o.acik)

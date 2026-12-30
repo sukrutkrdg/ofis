@@ -34,6 +34,13 @@ function fikirCiz(o) {
     k.append(el("h3", null, f.konu), el("p", null, f.neden), d, g); return k;
   }) : [el("p", "not", o.mesgul ? "Ajanlar çalışıyor. İlerlemeyi Ofis ekranında izleyebilirsin." : "Bekleyen fikir yok.")]));
 }
+function otomatikCiz(o) {
+  $("#otomatik").checked = o.otomatik.acik; $("#otomatikNot").hidden = !o.otomatik.acik;
+  $("#sonFikir").textContent = o.otomatik.son_fikir ? `Sıradaki: ${new Date((o.otomatik.son_fikir + 7 * 86400) * 1000).toLocaleDateString("tr", {day: "numeric", month: "long"})}` : "";
+}
+$("#otomatik").onchange = async e => {
+  uyar(); try { await fetch("/api/stok/otomatik", {method: "PUT", headers: {"Content-Type": "application/json"}, body: JSON.stringify({acik: e.target.checked})}); } catch (h) { uyar(h.message); } yenile();
+};
 function paketCiz(o) {
   $("#paketBolumu").hidden = !o.paketler.length;
   $("#paketler").replaceChildren(...o.paketler.map(p => {
@@ -68,7 +75,7 @@ function denetimCiz(o) {
 }
 async function yenile() {
   try {
-    const o = await api("/api/stok"); ozetCiz(o); denetimCiz(o); paketCiz(o); onayli = o.onayli; dugmeDurumu();
+    const o = await api("/api/stok"); ozetCiz(o); denetimCiz(o); paketCiz(o); otomatikCiz(o); onayli = o.onayli; dugmeDurumu();
     if (!$("#fikirler details[open]")) fikirCiz(o);
     const l = await api("/api/stok/adaylar");
     if (l.length !== sonAday) { const ilk = liste.length; liste = l; sonAday = l.length; if (ilk < gosterilen || l.length < ilk) galeriCiz(); else $("#dahaFazla").hidden = false; }

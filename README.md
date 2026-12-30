@@ -37,6 +37,22 @@ kutusunu her dosyada işaretle; `insan_var` paketinde "People and Property are f
 Adobe sayıları (`data/stok/adobe.json`) elle alınmış bir kopyadır, kendiliğinden güncellenmez.
 Klasör yolları `data/stok/ayar.json` ile değiştirilebilir (`yukleme`, isteğe bağlı ikinci kaynak `yukleme2`, `onayli`, `arsiv`, `kuyruk`).
 
+## Otomatik düzen
+
+`bekci.pyw`, `data/bekci.json` dosyasında yazan programları ayakta tutar ve saatli işleri çalıştırır. Kapanan programı en geç
+2,5 dakikada yeniden açar. Windows Görev Zamanlayıcı'daki `AjanOfisi-Bekci` görevi bekçiyi 5 dakikada bir yoklar.
+
+- `HER_SEYI_BASLAT.bat`: her şeyi elle ayağa kaldırır. `OTOMATIGI_DURDUR.bat`: yeni program açılmasını durdurur.
+- Art Stock ekranındaki "Otomatik" kutusu açıkken ofis her hafta fikir üretip denetçiden geçenleri kuyruğa koyar ve
+  klasörü her gün denetler.
+- Kayıtlar: `data/bekci.log`.
+
+```json
+{"programlar": [{"ad": "ofis", "port": 8400, "komut": [".venv/Scripts/python.exe", "main.py", "--sessiz"]},
+                {"ad": "baska", "surec": "betik\\.py", "komut": ["pythonw", "betik.py"], "klasor": "C:/yol", "dur_dosyasi": "C:/yol/DUR.txt"}],
+ "saatli": [{"ad": "gorev", "saatler": ["09:17"], "komut": ["cmd", "/c", "..."], "pencere": true, "en_cok_dakika": 60}]}
+```
+
 ## Bilinmesi gerekenler
 
 - Aynı anda tek iş çalışır; adımlar sırayla yürür. "Durdur" o anki adım bitince etkili olur.

@@ -149,3 +149,4 @@ fieldset{border:0;padding:0;margin:0 0 14px}legend{padding:0;margin-bottom:6px}
 .gorsel button[aria-pressed=true]{background:var(--vurgu);color:var(--vurgu-yazi);border-color:var(--vurgu)}
 progress{width:100%;height:10px;accent-color:var(--vurgu)}#dahaFazla{display:block;margin:24px auto 0}
 @media(max-width:1080px){.ozet{grid-template-columns:minmax(0,1fr)}}
+.otomatik{display:block;cursor:pointer}.otomatik input{width:18px;height:18px;vertical-align:-3px;margin-right:6px;accent-color:var(--vurgu)}

@@ -301,7 +301,7 @@ def ozet() -> dict:
             "denetim": Counter(k["durum"] for k in kayit.values()),
             "onayli": sum(v == "onay" and a not in paketli for a, v in karar.items()),
             "paketler": [{"ad": p["ad"], "sayi": p["sayi"]} for p in _oku("paketler.json", [])],
-            "takvim": takvim(date.today())}
+            "otomatik": otomatik(), "takvim": takvim(date.today())}
 
 
 def adaylar() -> list[dict]:
@@ -493,6 +493,44 @@ def fikir_karar(kimlik: str, onay: bool) -> None:
                 d.write(json.dumps({k: f[k] for k in ("id", "baslik", "prompt", "oran")}, ensure_ascii=False) + "\n")
         f["durum"] = "onaylandi" if onay else "reddedildi"
         _yaz("fikirler.json", liste)
+
+
+# ---------- otomatik duzen ----------
+HAFTA, GUN = 7 * 86400, 86400
+
+
+def otomatik() -> dict:
+    return {"acik": False, "son_fikir": 0, "son_denetim": 0} | _oku("otomatik.json", {})
+
+
+def otomatik_yaz(**degisen) -> dict:
+    with _kilit:
+        o = otomatik() | degisen
+        _yaz("otomatik.json", o)
+        return o
+
+
+def otomatik_fikir_bitti(sonuclar: list[str]) -> str:
+    """Denetciden gecen fikirleri kullanici adina uretim kuyruguna koyar."""
+    onceki = {f["id"] for f in _oku("fikirler.json", [])}
+    rapor = fikir_ekle(sonuclar)
+    yeni = [f["id"] for f in _oku("fikirler.json", []) if f["id"] not in onceki and f["durum"] == "bekliyor"]
+    for k in yeni:
+        fikir_karar(k, True)
+    return rapor.replace("fikir onayını bekliyor", "fikir otomatik üretime gönderildi").replace(
+        "\n\nOnaylamak için Art Stock ekranını aç.", "")
+
+
+def otomatik_tur(simdi: float, fikir_baslat, denetim_baslat) -> None:
+    """fikir_baslat ofis mesgulse False doner; o zaman sonraki turda yeniden denenir."""
+    o = otomatik()
+    if not o["acik"]:
+        return
+    if simdi - o["son_fikir"] >= HAFTA:
+        if fikir_baslat():
+            otomatik_yaz(son_fikir=simdi)
+    elif simdi - o["son_denetim"] >= GUN and denetim_baslat():
+        otomatik_yaz(son_denetim=simdi)
 
 
 # ---------- sabit akisli ekip ----------
