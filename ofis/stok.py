@@ -456,12 +456,14 @@ def ekip_plani() -> tuple[ayarlar.Ekip, list[dict]]:
         {"ajan": "trend", "ozet": "Satacak temaları araştır", "girdiler": [], "cikti": "5 tema; her biri için hedef gün, alıcı ve görsel kalıbı",
          "gorev": f"Bugün {date.today().isoformat()}. Stok görsel alıcılarının önümüzdeki aylarda arayacağı 5 temayı seç. "
                   f"En fazla 3 web araması yap.\n\nHEDEF GÜNLER:\n{gunler}\n\n{veri}\n\n"
-                  "Her tema için: hedef gün, görseli kim ne için satın alır, hangi satan kalıba uyar. Doymuş klişelerden kaçın."},
+                  "Her tema için: hedef gün, görseli kim ne için satın alır, hangi satan kalıba uyar. Doymuş klişelerden kaçın. "
+                  "En az 4 tema yukarıdaki HEDEF GÜNLERDEN birine bağlı olsun ve her tema farklı güne ait olsun."},
         {"ajan": "fikir", "ozet": "10 görsel fikri ve prompt yaz", "girdiler": [1], "cikti": 'Yalnızca JSON: {"fikirler": [...]}',
          "gorev": f"Temalardan tam 10 özgün görsel fikri çıkar. Her temadan 2 fikir; ikisi farklı obje, renk ve düzen kullansın.\n\n{veri}\n\n"
                   f"DAHA ÖNCE ÖNERİLENLER (tekrarlama): {onceki}\n\n"
                   "Kurallar: prompt İngilizce, 35-60 kelime, tek net sahne; zemin rengi, ışık, kadraj ve boş yazı alanının yeri belli olsun. "
                   "Yazı, rakam, logo, marka, gerçek kişi, gerçek yer ve sanatçı adı yok. İnsan ve el kullanma. "
+                  "Üstünde yazı bulunan nesne (bilet, kitap, ekran, etiket, takvim, saat) kullanma. "
                   "En az 7 fikir arka_plan, ust_cekim, efekt veya tek_obje türünde olsun.\n\n"
                   'Yalnızca JSON döndür: {"fikirler": [{"konu": "kısa Türkçe ad", "baslik": "English title, max 70 chars", '
                   '"tur": "arka_plan|ust_cekim|efekt|tek_obje|fotograf", "oran": "16:9|3:2|1:1|2:3", "prompt": "...", "neden": "kim niçin alır"}]}'},
