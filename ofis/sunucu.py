@@ -3,7 +3,9 @@ import asyncio
 import json
 import re
 
-from . import ayarlar
+from typing import Literal
+
+from . import ayarlar, stok
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from pydantic import BaseModel, Field
@@ -17,6 +19,7 @@ app = FastAPI(title="Ajan Ofisi")
 app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost", "testserver"])
 app.mount("/static", StaticFiles(directory=KOK / "static"), name="static")
 ofis = Ofis()
+denetim = stok.Denetim(bekle=ofis.mesgul)
 
 
 @app.middleware("http")
@@ -131,3 +134,86 @@ def dosya_indir(kimlik: str, ad: str):
         raise HTTPException(404, "Dosya bulunamadı")
     # Ajanin yazdigi HTML bu sayfanin yetkisiyle calismasin diye hep indirilir.
     return FileResponse(yol, filename=yol.name, media_type="application/octet-stream")
+
+
+# ---------- Art Stock ----------
+@app.get("/stok")
+def stok_sayfasi():
+    return FileResponse(KOK / "static" / "stok.html")
+
+
+@app.get("/api/stok")
+def stok_ozet():
+    return stok.ozet() | {"ilerleme": denetim.ilerleme, "mesgul": ofis.mesgul(), "fikirler": [
+        f for f in stok._oku("fikirler.json", []) if f["durum"] == "bekliyor"]}
+
+
+@app.get("/api/stok/adaylar")
+def stok_adaylar():
+    return stok.adaylar()
+
+
+@app.get("/api/stok/kucuk/{ad}")
+def stok_kucuk(ad: str):
+    if not re.fullmatch(r"[\w.-]+\.jpg", ad) or not (yol := stok.klasor() / "kucuk" / ad).is_file():
+        raise HTTPException(404, "Görsel bulunamadı")
+    return FileResponse(yol, headers={"Cache-Control": "max-age=3600"})
+
+
+@app.post("/api/stok/denetle")
+def stok_denetle():
+    if not denetim.baslat():
+        raise HTTPException(409, "Denetim zaten sürüyor")
+    return {"tamam": True}
+
+
+@app.post("/api/stok/denetimi-durdur")
+def stok_denetim_dur():
+    denetim.dur.set()
+    return {"tamam": True}
+
+
+class GorselKarar(BaseModel):
+    ad: str
+    karar: Literal["onay", "ret", ""]
+
+
+@app.post("/api/stok/karar")
+def stok_karar(k: GorselKarar):
+    try:
+        stok.karar(k.ad, k.karar)
+    except KeyError:
+        raise HTTPException(404, "Görsel bulunamadı")
+    return {"tamam": True}
+
+
+@app.post("/api/stok/paketle")
+def stok_paketle():
+    try:
+        return stok.paketle()
+    except (ValueError, OSError) as e:
+        raise HTTPException(422, str(e))
+
+
+@app.post("/api/stok/fikir-uret")
+def stok_fikir_uret():
+    ekip, plan = stok.ekip_plani()
+    i = ofis.baslat("Art Stock: yeni görsel fikirleri", ekip, plan, stok.fikir_ekle)
+    if not i:
+        raise HTTPException(409, "Ofis şu an başka bir iş üzerinde çalışıyor")
+    return {"id": i.id}
+
+
+class FikirKarar(BaseModel):
+    onay: bool
+
+
+@app.post("/api/stok/fikir/{kimlik}")
+def stok_fikir_karar(kimlik: str, k: FikirKarar):
+    try:
+        stok.fikir_karar(kimlik, k.onay)
+    except KeyError:
+        raise HTTPException(404, "Fikir bulunamadı")
+    except (ValueError, OSError) as e:
+        raise HTTPException(422, str(e))
+    return {"tamam": True}

@@ -80,10 +80,10 @@ def ekip_yaz(ekip: Ekip) -> None:
 OLLAMA = "http://127.0.0.1:11434"
 
 
-def _ollama(yol: str, govde: dict | None = None) -> dict:
+def _ollama(yol: str, govde: dict | None = None, sure: float = 4) -> dict:
     istek = urllib.request.Request(OLLAMA + yol, json.dumps(govde).encode() if govde else None,
                                    {"Content-Type": "application/json"})
-    with urllib.request.urlopen(istek, timeout=4) as c:
+    with urllib.request.urlopen(istek, timeout=sure) as c:
         return json.load(c)
 
 

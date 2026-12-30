@@ -9,14 +9,30 @@ böler, uygun ajanlara dağıtır, sonuçları birleştirip teslim eder.
 
 ## Model
 
-- **Claude (isteğe bağlı):** `.env.example` dosyasını `.env` adıyla kopyala, `ANTHROPIC_API_KEY` satırını doldur.
-  Varsayılan model `claude-opus-5-6` olur. Kullanım ücretlidir.
 Anthropic anahtarı şart değildir.
 
+- **Claude (isteğe bağlı):** `.env.example` dosyasını `.env` adıyla kopyala, `ANTHROPIC_API_KEY` satırını doldur.
+  Varsayılan model `claude-opus-5-6` olur. Kullanım ücretlidir.
 - **Yerel (ücretsiz):** Sağ üstteki listeden Ollama modellerinden birini seç. Araç kullanamayan modeller
   (orca-mini, smollm2 gibi) listede çıkmaz. Seçim `data/ayar.json` dosyasında saklanır.
   Uzun işlerde bağlam yetmezse Ollama'yı daha büyük `OLLAMA_CONTEXT_LENGTH` ile başlat.
 - Her ajana ayrı model verebilirsin: masasına tıkla, "Model" alanını doldur.
+
+## Art Stock
+
+Üst menüdeki "Art Stock" ekranı Adobe Stock üretimini yönetir (http://127.0.0.1:8400/stok).
+
+1. **Ajanlardan fikir iste:** Trend Avcısı, Fikir Yazarı ve Kural Denetçisi (`ekip_stok.yaml`) sırayla çalışır.
+   Onayladığın fikirler üretim kuyruğuna (`onayli_fikirler.jsonl`) yazılır; üretim betiği yeni partide önce bunları alır.
+2. **Klasörü denetle:** Yükleme klasöründeki görselleri ölçer; aynı konunun tekrarlarını, daha önce yüklenenleri ve
+   net olmayanları ayırır. Kalanlara `qwen3-vl:8b-instruct` ile görsele bakarak başlık ve etiket yazar.
+3. **Onayla, sonra paketle:** Onaylananlar CSV'siyle birlikte `Masaüstü/Adobe_Onayli` klasörüne kopyalanır.
+   İnsan görünenler ayrı klasördedir.
+
+Program Adobe'a dosya göndermez, hiçbir görseli silmez veya taşımaz. Yüklerken "Created using generative AI tools"
+kutusunu her dosyada işaretle; `insan_var` paketinde "People and Property are fictional" kutusunu da işaretle.
+Adobe sayıları (`data/stok/adobe.json`) elle alınmış bir kopyadır, kendiliğinden güncellenmez.
+Klasör yolları `data/stok/ayar.json` ile değiştirilebilir (`yukleme`, `onayli`, `kuyruk`).
 
 ## Bilinmesi gerekenler
 

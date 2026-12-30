@@ -1,0 +1,472 @@
+"""Art Stock: yukleme klasorunu denetler, onaylari tutar, paketler ve uretim kuyrugunu yazar.
+
+Hicbir dosyayi silmez veya tasimaz; onaylananlari ayri bir klasore kopyalar.
+"""
+import base64
+import calendar
+import csv
+import io
+import json
+import re
+import shutil
+import threading
+from concurrent.futures import ThreadPoolExecutor
+from datetime import date, datetime, timedelta
+from pathlib import Path
+
+import numpy as np
+from PIL import Image
+
+from . import ayarlar
+
+GORSEL_MODEL = "qwen3-vl:8b-instruct"
+KATEGORILER = {1: "Hayvanlar", 2: "Yapılar ve mimari", 3: "İş", 4: "İçecek", 5: "Çevre", 6: "Ruh hali",
+               7: "Yiyecek", 8: "Grafik kaynaklar", 9: "Hobi", 10: "Endüstri", 11: "Manzara",
+               12: "Yaşam tarzı", 13: "İnsanlar", 14: "Bitki ve çiçek", 15: "Kültür ve din", 16: "Bilim",
+               17: "Toplumsal konular", 18: "Spor", 19: "Teknoloji", 20: "Ulaşım", 21: "Seyahat"}
+BOS_ETIKET = {"design", "modern", "creative", "ai", "ai generated", "generative ai", "image", "photo",
+              "photography", "stock", "stock photo", "4k", "high quality", "professional"}
+DURAK = set("a an the and or with at in on of by under inside into over from to for near beside onto its "
+            "tranquil dramatic crisp warm soft".split())
+INSAN = re.compile(r"\b(wom[ae]n|m[ae]n|person|people|girl|boy|child(ren)?|kid|chef|barista|artisan|tailor|"
+                   r"potter|musician|athlete|runner|rower|couple|family|hands?|grand\w+|scientist|researcher|"
+                   r"commuter|skier|surfer|hiker|baker)\b", re.I)
+YASAK = re.compile(r"\b(disney|pixar|marvel|nike|adidas|apple|iphone|coca[- ]cola|lego|barbie|ferrari|bmw|tesla|"
+                   r"gucci|chanel|starbucks|google|facebook|instagram|tiktok|in the style of|by artist|"
+                   r"logo|watermark|celebrity)\b", re.I)
+
+
+def klasor() -> Path:
+    k = ayarlar.VERI / "stok"
+    k.mkdir(parents=True, exist_ok=True)
+    return k
+
+
+def _oku(ad: str, yoksa):
+    try:
+        return json.loads((klasor() / ad).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return yoksa
+
+
+def _yaz(ad: str, veri) -> None:
+    gecici = klasor() / (ad + ".tmp")
+    gecici.write_text(json.dumps(veri, ensure_ascii=False, indent=1), encoding="utf-8")
+    gecici.replace(klasor() / ad)
+
+
+def yollar() -> dict:
+    masa = Path.home() / "Desktop"
+    a = {"yukleme": str(masa / "Adobe_Yukle_Secilmis" / "gorsel"), "onayli": str(masa / "Adobe_Onayli"),
+         "kuyruk": str(masa / "resim" / "output" / "onayli_fikirler.jsonl")} | _oku("ayar.json", {})
+    return {k: Path(v) for k, v in a.items()}
+
+
+# ---------- olcum ----------
+def konu_anahtari(baslik: str) -> str:
+    """Ayni konunun isik/zaman ekleriyle cogaltilmis basliklarini birlestirir."""
+    k = [w for w in re.findall(r"[a-z]+", baslik.lower()) if w not in DURAK]
+    return " ".join(k[:4])
+
+
+def olc(yol: Path, kucuk: Path) -> dict:
+    with Image.open(yol) as im:
+        w, h = im.size
+        im = im.convert("RGB")
+        gri = im.convert("L")
+        # Netlik: 3x3 bolgenin en keskini. Sig alan derinligi olan fotograflar haksiz yere elenmesin.
+        en, b = 0.0, 512
+        for i in range(3):
+            for j in range(3):
+                x, y = int((w - b) * (i + .5) / 3), int((h - b) * (j + .5) / 3)
+                a = np.asarray(gri.crop((x, y, x + b, y + b)), dtype=np.float32)
+                lap = 4 * a[1:-1, 1:-1] - a[:-2, 1:-1] - a[2:, 1:-1] - a[1:-1, :-2] - a[1:-1, 2:]
+                en = max(en, float(lap.var()))
+        d = np.asarray(gri.resize((9, 8), Image.Resampling.BILINEAR), dtype=np.int16)
+        iz = int("".join("1" if v else "0" for v in (d[:, 1:] > d[:, :-1]).flatten()), 2)
+        im.thumbnail((768, 768))
+        im.save(kucuk, "JPEG", quality=84)
+    return {"w": w, "h": h, "netlik": round(en, 1), "iz": f"{iz:016x}"}
+
+
+def grupla(kayitlar: dict[str, dict]) -> dict[str, str]:
+    """Ayni konu ya da neredeyse ayni goruntu -> ayni grup."""
+    ust = {a: a for a in kayitlar}
+
+    def bul(a):
+        while ust[a] != a:
+            ust[a] = ust[ust[a]]
+            a = ust[a]
+        return a
+
+    ilk: dict[str, str] = {}
+    for a, k in kayitlar.items():
+        anahtar = konu_anahtari(k["baslik"])
+        if anahtar:
+            ust[bul(a)] = bul(ilk.setdefault(anahtar, a))
+    adlar = list(kayitlar)
+    izler = [int(kayitlar[a]["iz"], 16) for a in adlar]
+    for i in range(len(adlar)):
+        for j in range(i + 1, len(adlar)):
+            if (izler[i] ^ izler[j]).bit_count() <= 4:
+                ust[bul(adlar[i])] = bul(adlar[j])
+    return {a: bul(a) for a in adlar}
+
+
+def karar_ver(kayitlar: dict[str, dict], adobe: dict, paketli: set[str]) -> dict[str, tuple[str, str]]:
+    """Dosya basina (durum, sebep). durum: aday, yuklendi, benzer, teknik."""
+    yuklenen = set(adobe.get("yuklenen", [])) | {r["id"] for r in adobe.get("ret", []) if r["id"]}
+    gonderildi = lambda a: Path(a).stem in yuklenen or a in paketli
+    gruplar: dict[str, list[str]] = {}
+    for a, g in grupla(kayitlar).items():
+        gruplar.setdefault(g, []).append(a)
+    sonuc = {}
+    for uyeler in gruplar.values():
+        saglam = []
+        for a in uyeler:
+            k = kayitlar[a]
+            if gonderildi(a):
+                sonuc[a] = ("yuklendi", "Adobe'a daha önce gönderildi")
+            elif k["w"] * k["h"] < 4_000_000:
+                sonuc[a] = ("teknik", "4 megapikselden küçük")
+            elif k["netlik"] < 12:
+                sonuc[a] = ("teknik", "Hiçbir bölgesi net değil")
+            else:
+                saglam.append(a)
+        if not saglam:
+            continue
+        onceki = next((a for a in uyeler if gonderildi(a)), None)
+        en_iyi = None if onceki else max(saglam, key=lambda a: kayitlar[a]["netlik"])
+        for a in saglam:
+            if a == en_iyi:
+                sonuc[a] = ("aday", f"{len(saglam)} benzer arasından en neti" if len(saglam) > 1 else "")
+            else:
+                sonuc[a] = ("benzer", f"Aynı konu zaten gönderildi: {onceki}" if onceki else f"Aynı konunun daha neti var: {en_iyi}")
+    return sonuc
+
+
+# ---------- yerel gorsel model: baslik ve etiket ----------
+SEMA = {"type": "object", "properties": {
+    "title": {"type": "string"}, "keywords": {"type": "array", "items": {"type": "string"}, "maxItems": 25},
+    "category": {"type": "integer", "minimum": 1, "maximum": 21}, "person_visible": {"type": "boolean"},
+    "doubt": {"type": "string"}}, "required": ["title", "keywords", "category", "person_visible", "doubt"]}
+SORU = ("Write Adobe Stock metadata for this AI-generated image. title: one factual English phrase, 5-10 words, at most "
+        "70 characters, describing what is visible; no real place, brand or person names. keywords: 15-25 specific "
+        "English keywords, most important first, no generic words like design, modern, creative. category: "
+        "1 animals, 2 architecture, 3 business, 4 drinks, 5 environment, 6 states of mind, 7 food, 8 graphic resources, "
+        "9 hobbies, 10 industry, 11 landscapes, 12 lifestyle, 13 people, 14 plants, 15 culture, 16 science, 17 social "
+        "issues, 18 sports, 19 technology, 20 transport, 21 travel. person_visible: true if any human or human hand is "
+        "visible. doubt: the most obvious illogical or malformed thing in at most 12 words, or an empty string.")
+
+
+def temiz_etiket(liste) -> list[str]:
+    cikti = []
+    for e in liste:
+        e = re.sub(r"[^\w\s'-]", "", str(e)).strip().lower()
+        if e and e not in BOS_ETIKET and e not in cikti and len(e) <= 50:
+            cikti.append(e)
+    return cikti[:45]
+
+
+def temiz_baslik(b: str) -> str:
+    b = " ".join(str(b).split()).strip(" .")
+    if len(b) > 70:
+        b = b[:71].rsplit(" ", 1)[0]
+    k = b.split()
+    while k and k[-1].lower() in DURAK:
+        k.pop()
+    return " ".join(k)
+
+
+def gorsel_sor(kucuk: Path) -> dict:
+    v = ayarlar._ollama("/api/chat", {
+        "model": GORSEL_MODEL, "stream": False, "format": SEMA, "options": {"temperature": 0, "num_predict": 500},
+        "messages": [{"role": "user", "content": SORU,
+                      "images": [base64.b64encode(kucuk.read_bytes()).decode()]}]}, sure=180)
+    v = json.loads(v["message"]["content"])
+    baslik, etiket = temiz_baslik(v["title"]), temiz_etiket(v["keywords"])
+    if not baslik or len(etiket) < 5:
+        raise ValueError("Model yeterli başlık veya etiket vermedi")
+    supheli = str(v["doubt"]).strip()
+    if re.match(r"(no|none|nothing|n/a)\b", supheli, re.I):
+        supheli = ""
+    return {"baslik": baslik, "etiketler": etiket, "kategori": min(21, max(1, int(v["category"]))),
+            "insan": bool(v["person_visible"]) or bool(INSAN.search(baslik)), "supheli": supheli[:140]}
+
+
+class Denetim:
+    def __init__(self, bekle=lambda: False):
+        self.ilerleme = {"calisiyor": False, "asama": "", "n": 0, "toplam": 0, "hata": ""}
+        self.bekle = bekle
+        self.dur = threading.Event()
+        self._kilit = threading.Lock()
+
+    def baslat(self) -> bool:
+        with self._kilit:
+            if self.ilerleme["calisiyor"]:
+                return False
+            self.dur.clear()
+            self.ilerleme = {"calisiyor": True, "asama": "Dosyalar ölçülüyor", "n": 0, "toplam": 0, "hata": ""}
+            threading.Thread(target=self._calis, daemon=True).start()
+            return True
+
+    def _calis(self):
+        try:
+            self.olcum()
+            self.metadata()
+        except Exception as e:
+            self.ilerleme["hata"] = f"{type(e).__name__}: {e}"[:300]
+        finally:
+            self.ilerleme["calisiyor"] = False
+
+    def olcum(self):
+        kaynak = yollar()["yukleme"]
+        with open(kaynak / "adobe_upload.csv", encoding="utf-8-sig", newline="") as f:
+            satir = {r["Filename"]: r for r in csv.DictReader(f)}
+        eski = _oku("denetim.json", {})
+        kucukler = klasor() / "kucuk"
+        kucukler.mkdir(exist_ok=True)
+        dosyalar = sorted(kaynak.glob("*.jpg"))
+        self.ilerleme["toplam"] = len(dosyalar)
+
+        def bir(p: Path):
+            if self.dur.is_set():
+                return p.name, None
+            boyut, k = p.stat().st_size, eski.get(p.name)
+            if not (k and k.get("boyut") == boyut and (kucukler / p.name).exists()):
+                try:
+                    k = olc(p, kucukler / p.name) | {"boyut": boyut}
+                except (OSError, ValueError):  # yarim kopyalanmis dosya: sonraki denetimde yeniden denenir
+                    return p.name, None
+            k["baslik"] = satir.get(p.name, {}).get("Title", "")
+            self.ilerleme["n"] += 1
+            return p.name, k
+
+        with ThreadPoolExecutor(4) as h:
+            kayit = {a: k for a, k in h.map(bir, dosyalar) if k}
+        if self.dur.is_set():
+            return
+        for a, (d, s) in karar_ver(kayit, _oku("adobe.json", {}), set(_oku("paketli.json", []))).items():
+            kayit[a] |= {"durum": d, "sebep": s}
+        _yaz("denetim.json", kayit)
+
+    def metadata(self):
+        kayit = _oku("denetim.json", {})
+        sira = [a for a, k in kayit.items() if k["durum"] == "aday" and "ai" not in k]
+        self.ilerleme |= {"asama": "Başlık ve etiket yazılıyor", "n": 0, "toplam": len(sira)}
+        ardisik = 0
+        for a in sira:
+            while self.bekle() and not self.dur.wait(3):  # ajanlar calisirken ekran kartini onlara birak
+                self.ilerleme["asama"] = "Ajanların işini bitirmesi bekleniyor"
+            if self.dur.is_set():
+                return
+            self.ilerleme["asama"] = "Başlık ve etiket yazılıyor"
+            try:
+                kayit[a]["ai"] = gorsel_sor(klasor() / "kucuk" / a)
+                ardisik = 0
+            except (OSError, ValueError, KeyError) as e:
+                ardisik += 1
+                if ardisik >= 3:
+                    raise RuntimeError(f"Görsel model art arda hata verdi: {e}") from e
+            _yaz("denetim.json", kayit)
+            self.ilerleme["n"] += 1
+
+
+# ---------- ozet, onay, paket ----------
+def ozet() -> dict:
+    from collections import Counter
+
+    kayit, adobe, karar = _oku("denetim.json", {}), _oku("adobe.json", {}), _oku("karar.json", {})
+    ret = Counter(r["sebep"] for r in adobe.get("ret", []))
+    toplam_ret = sum(ret.values())
+    paketli = set(_oku("paketli.json", []))
+    return {"adobe": {k: v for k, v in adobe.items() if k not in ("ret", "yuklenen")}, "ret": ret,
+            "kabul_orani": round(100 * adobe["kabul"] / (adobe["kabul"] + toplam_ret)) if toplam_ret else None,
+            "denetim": Counter(k["durum"] for k in kayit.values()),
+            "onayli": sum(v == "onay" and a not in paketli for a, v in karar.items()),
+            "takvim": takvim(date.today())}
+
+
+def adaylar() -> list[dict]:
+    karar, paketli = _oku("karar.json", {}), set(_oku("paketli.json", []))
+    return [{"ad": a, "karar": karar.get(a, ""), "sebep": k["sebep"], **k["ai"]}
+            for a, k in _oku("denetim.json", {}).items() if k["durum"] == "aday" and "ai" in k and a not in paketli]
+
+
+_kilit = threading.Lock()
+
+
+def karar(ad: str, deger: str) -> None:
+    with _kilit:
+        if ad not in _oku("denetim.json", {}):
+            raise KeyError(ad)
+        k = _oku("karar.json", {})
+        if deger:
+            k[ad] = deger
+        else:
+            k.pop(ad, None)
+        _yaz("karar.json", k)
+
+
+def paketle() -> dict:
+    """Onaylilari kopyalar. Insanli gorseller ayri klasorde: Adobe'da ek kutu isaretlenmesi gerekiyor."""
+    with _kilit:
+        y, kayit = yollar(), _oku("denetim.json", {})
+        paketli = _oku("paketli.json", [])
+        secili = [a for a, v in _oku("karar.json", {}).items()
+                  if v == "onay" and a not in paketli and "ai" in kayit.get(a, {}) and (y["yukleme"] / a).exists()]
+        if not secili:
+            raise ValueError("Paketlenecek yeni onaylı görsel yok")
+        hedef = y["onayli"] / datetime.now().strftime("%Y-%m-%d_%H%M%S")
+        sayi = {}
+        for grup, insan in (("insansiz", False), ("insan_var", True)):
+            adlar = [a for a in secili if kayit[a]["ai"]["insan"] == insan]
+            if not adlar:
+                continue
+            (hedef / grup).mkdir(parents=True)
+            with open(hedef / grup / "adobe_upload.csv", "w", encoding="utf-8", newline="") as f:
+                w = csv.writer(f)
+                w.writerow(["Filename", "Title", "Keywords", "Category", "Releases"])
+                for a in adlar:
+                    shutil.copy2(y["yukleme"] / a, hedef / grup / a)
+                    ai = kayit[a]["ai"]
+                    w.writerow([a, ai["baslik"], ", ".join(ai["etiketler"]), ai["kategori"], ""])
+            sayi[grup] = len(adlar)
+        _yaz("paketli.json", paketli + secili)
+        return {"klasor": str(hedef), "sayi": sayi}
+
+
+# ---------- takvim ----------
+def paskalya(y: int) -> date:
+    a, b, c = y % 19, y // 100, y % 100
+    d, e = b // 4, b % 4
+    g = (8 * b + 13) // 25
+    h = (19 * a + b - d - g + 15) % 30
+    i, k = c // 4, c % 4
+    m = (32 + 2 * e + 2 * i - h - k) % 7
+    n = (a + 11 * h + 22 * m) // 451
+    ay, gun = divmod(h + m - 7 * n + 114, 31)
+    return date(y, ay, gun + 1)
+
+
+def _nci(y, ay, hafta_gunu, n) -> date:
+    ilk = calendar.weekday(y, ay, 1)
+    return date(y, ay, 1 + (hafta_gunu - ilk) % 7 + 7 * (n - 1))
+
+
+def takvim(bugun: date) -> list[dict]:
+    """Alicilar onceden arar, inceleme de haftalar surebilir: 8-26 hafta sonrasi hedeflenir."""
+    gunler = []
+    for y in (bugun.year, bugun.year + 1):
+        gunler += [("Sevgililer Günü", date(y, 2, 14)), ("Kadınlar Günü", date(y, 3, 8)), ("Paskalya", paskalya(y)),
+                   ("Dünya Günü", date(y, 4, 22)), ("Anneler Günü", _nci(y, 5, 6, 2)),
+                   ("Mezuniyet sezonu", date(y, 5, 25)), ("Yaz tatili", date(y, 6, 15)), ("Babalar Günü", _nci(y, 6, 6, 3)),
+                   ("ABD Bağımsızlık Günü", date(y, 7, 4)), ("Okula dönüş", date(y, 8, 15)), ("Sonbahar", date(y, 9, 22)),
+                   ("Cadılar Bayramı", date(y, 10, 31)), ("Şükran Günü", _nci(y, 11, 3, 4)),
+                   ("Black Friday", _nci(y, 11, 3, 4) + timedelta(1)), ("Noel", date(y, 12, 25)), ("Yılbaşı", date(y, 12, 31))]
+    return [{"ad": ad, "tarih": g.isoformat(), "hafta": (g - bugun).days // 7}
+            for ad, g in sorted(gunler, key=lambda x: x[1]) if 56 <= (g - bugun).days <= 182]
+
+
+# ---------- fikirler ve uretim kuyrugu ----------
+TURLER = ("arka_plan", "ust_cekim", "efekt", "tek_obje", "fotograf")
+ORANLAR = ("16:9", "3:2", "1:1", "2:3", "9:16", "4:3")
+
+
+def json_bul(metin: str, anahtar: str) -> list:
+    m = re.search(r"\{.*\}", metin or "", re.S)
+    v = json.loads(m.group())[anahtar] if m else None
+    if not isinstance(v, list):
+        raise ValueError(f"Cevapta '{anahtar}' listesi yok")
+    return v
+
+
+def fikir_suz(ham: list, elenen: dict[int, str], gecmis: set[str]) -> tuple[list[dict], list[str]]:
+    """Denetcinin eledikleri + kodla kontrol edilen kurallar. Gecmisle ayni konu tekrar uretilmez."""
+    iyi, notlar, gorulen = [], [], set(gecmis)
+    for i, f in enumerate(ham, 1):
+        if not isinstance(f, dict):
+            continue
+        konu, prompt = str(f.get("konu") or "").strip(), " ".join(str(f.get("prompt") or "").split()).replace("|", ",")
+        baslik = temiz_baslik(f.get("baslik") or "")
+        anahtar = konu_anahtari(baslik)
+        neden = (elenen.get(i) or ("eksik alan" if not (konu and baslik and len(prompt) >= 40) else "")
+                 or ("marka, logo veya sanatçı adı" if YASAK.search(prompt + " " + baslik) else "")
+                 or ("bu konu daha önce üretildi" if anahtar in gorulen else ""))
+        if neden:
+            notlar.append(f"{konu or i}: {neden}")
+            continue
+        gorulen.add(anahtar)
+        iyi.append({"konu": konu, "baslik": baslik, "prompt": prompt[:900], "neden": str(f.get("neden") or "")[:300],
+                    "tur": f.get("tur") if f.get("tur") in TURLER else "fotograf",
+                    "oran": f.get("oran") if f.get("oran") in ORANLAR else "3:2"})
+    return iyi, notlar
+
+
+def gecmis_konular() -> set[str]:
+    return ({konu_anahtari(k["baslik"]) for k in _oku("denetim.json", {}).values()}
+            | {konu_anahtari(f["baslik"]) for f in _oku("fikirler.json", [])})
+
+
+def fikir_ekle(sonuclar: list[str]) -> str:
+    ham = json_bul(sonuclar[1], "fikirler")
+    elenen = {}
+    for e in json_bul(sonuclar[2], "elenenler"):
+        if isinstance(e, dict) and str(e.get("no", "")).isdigit():
+            elenen[int(e["no"])] = str(e.get("sebep") or "denetçi eledi")
+    with _kilit:
+        iyi, notlar = fikir_suz(ham, elenen, gecmis_konular())
+        damga = datetime.now().strftime("%Y%m%d%H%M%S")
+        _yaz("fikirler.json", [f | {"id": f"{damga}{i:02d}", "durum": "bekliyor"} for i, f in enumerate(iyi)]
+             + _oku("fikirler.json", []))
+    rapor = f"## {len(iyi)} fikir onayını bekliyor\n\n" + "\n".join(f"- **{f['konu']}**: {f['neden']}" for f in iyi)
+    if notlar:
+        rapor += "\n\n### Elenenler\n\n" + "\n".join(f"- {n}" for n in notlar)
+    return rapor + "\n\nOnaylamak için Art Stock ekranını aç."
+
+
+def fikir_karar(kimlik: str, onay: bool) -> None:
+    with _kilit:
+        liste = _oku("fikirler.json", [])
+        f = next((x for x in liste if x["id"] == kimlik and x["durum"] == "bekliyor"), None)
+        if not f:
+            raise KeyError(kimlik)
+        if onay:
+            kuyruk = yollar()["kuyruk"]
+            if not kuyruk.parent.is_dir():
+                raise ValueError(f"Üretim klasörü bulunamadı: {kuyruk.parent}")
+            with open(kuyruk, "a", encoding="utf-8") as d:
+                d.write(json.dumps({k: f[k] for k in ("id", "baslik", "prompt", "oran")}, ensure_ascii=False) + "\n")
+        f["durum"] = "onaylandi" if onay else "reddedildi"
+        _yaz("fikirler.json", liste)
+
+
+# ---------- sabit akisli ekip ----------
+def ekip_plani() -> tuple[ayarlar.Ekip, list[dict]]:
+    import yaml
+
+    ekip = ayarlar.Ekip.model_validate(yaml.safe_load((ayarlar.KOK / "ekip_stok.yaml").read_text(encoding="utf-8")))
+    o = ozet()
+    gunler = "\n".join(f"- {t['ad']}: {t['tarih']} ({t['hafta']} hafta sonra)" for t in o["takvim"])
+    satan = "\n".join(f"- {k['ad']} ({k['tur']}): {k['aciklama']}" for k in o["adobe"].get("cok_satan", {}).get("kaliplar", []))
+    ret = ", ".join(f"{k}: {v}" for k, v in o["ret"].items())
+    onceki = "; ".join(f["konu"] for f in _oku("fikirler.json", [])[:25]) or "yok"
+    veri = f"ÇOK SATAN KALIPLAR:\n{satan or 'veri yok'}\n\nBİZİM RET SEBEPLERİMİZ: {ret or 'veri yok'}"
+    return ekip, [
+        {"ajan": "trend", "ozet": "Satacak temaları araştır", "girdiler": [], "cikti": "5 tema; her biri için hedef gün, alıcı ve görsel kalıbı",
+         "gorev": f"Bugün {date.today().isoformat()}. Stok görsel alıcılarının önümüzdeki aylarda arayacağı 5 temayı seç. "
+                  f"En fazla 3 web araması yap.\n\nHEDEF GÜNLER:\n{gunler}\n\n{veri}\n\n"
+                  "Her tema için: hedef gün, görseli kim ne için satın alır, hangi satan kalıba uyar. Doymuş klişelerden kaçın."},
+        {"ajan": "fikir", "ozet": "10 görsel fikri ve prompt yaz", "girdiler": [1], "cikti": 'Yalnızca JSON: {"fikirler": [...]}',
+         "gorev": f"Temalardan tam 10 özgün görsel fikri çıkar. Her temadan 2 fikir; ikisi farklı obje, renk ve düzen kullansın.\n\n{veri}\n\n"
+                  f"DAHA ÖNCE ÖNERİLENLER (tekrarlama): {onceki}\n\n"
+                  "Kurallar: prompt İngilizce, 35-60 kelime, tek net sahne; zemin rengi, ışık, kadraj ve boş yazı alanının yeri belli olsun. "
+                  "Yazı, rakam, logo, marka, gerçek kişi, gerçek yer ve sanatçı adı yok. İnsan ve el kullanma. "
+                  "En az 7 fikir arka_plan, ust_cekim, efekt veya tek_obje türünde olsun.\n\n"
+                  'Yalnızca JSON döndür: {"fikirler": [{"konu": "kısa Türkçe ad", "baslik": "English title, max 70 chars", '
+                  '"tur": "arka_plan|ust_cekim|efekt|tek_obje|fotograf", "oran": "16:9|3:2|1:1|2:3", "prompt": "...", "neden": "kim niçin alır"}]}'},
+        {"ajan": "denetci", "ozet": "Fikirleri kurallara göre ele", "girdiler": [2], "cikti": 'Yalnızca JSON: {"elenenler": [...]}',
+         "gorev": "Fikirleri sırayla 1'den numaralandırarak denetle. Şunları ele: birbirine çok benzeyenler, yapay zekânın bozacağı "
+                  "sahneler (kalabalık, el, saat, tekrarlı ince detay, yazı), marka veya telif riski, alıcısı belirsiz olanlar.\n\n"
+                  'Yalnızca JSON döndür: {"elenenler": [{"no": 3, "sebep": "kısa Türkçe sebep"}]}. Sorun yoksa liste boş olsun.'},
+    ]

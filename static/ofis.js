@@ -1,5 +1,5 @@
 const $ = s => document.querySelector(s);
-let ofis, modeller = {yerel: [], bulut: [], hata: ""}, aktif = null, kaynak = null, duzenlenen = null, sonRapor = "";
+let ofis, sahne, modeller = {yerel: [], bulut: [], hata: ""}, aktif = null, kaynak = null, duzenlenen = null, sonRapor = "";
 
 function el(tag, sinif, metin) {
   const e = document.createElement(tag);
@@ -28,7 +28,7 @@ const SAC_ON = [
   '<path d="M57 41c0-28 46-28 46 0-12-6-34-6-46 0z"/>',
 ];
 function ozellik(id) {
-  const sira = ofis.ekip.ajanlar.findIndex(a => a.id === id) + 1;
+  const sira = sahne.ajanlar.findIndex(a => a.id === id) + 1;
   let h = 7;
   for (const c of id) h = (h * 31 + c.charCodeAt(0)) >>> 0;
   return {ten: TEN[h % 5], sac: SAC[(h >>> 3) % 6], stil: (h >>> 6) % 5, gozluk: (h >>> 9) % 3 === 0, giysi: GIYSI[sira % 8]};
@@ -63,12 +63,12 @@ function masa(k, id) {
   b.type = "button"; b.dataset.id = id; b.title = "Rolü düzenle";
   s.querySelector("text").textContent = k.simge;
   b.append(el("span", "balon"), el("span", "rozet", "✓"), s, el("span", "ad", k.ad), el("span", "rol", k.rol));
-  b.onclick = () => pencereAc(id);
+  if (sahne === ofis.ekip) b.onclick = () => pencereAc(id); else b.title = k.hedef;
   return b;
 }
 function ciz() {
-  $("#mudurYeri").replaceChildren(masa(ofis.ekip.mudur, "mudur"));
-  $("#masalar").replaceChildren(...ofis.ekip.ajanlar.map(a => masa(a, a.id)));
+  $("#mudurYeri").replaceChildren(masa(sahne.mudur, "mudur"));
+  $("#masalar").replaceChildren(...sahne.ajanlar.map(a => masa(a, a.id)));
 }
 function masaDurum(id, sinif, baslik, metin) {
   const m = document.querySelector(`.masa[data-id="${CSS.escape(id || "")}"]`);
@@ -80,7 +80,7 @@ function masaDurum(id, sinif, baslik, metin) {
   }
 }
 function planCiz(adimlar) {
-  $("#plan").replaceChildren(...(adimlar ? adimlar.map(p => el("li", "", `${adi(p.ajan)}: ${p.gorev}`)) : [el("li", "bos", "Müdür işi böldüğünde plan bu tahtaya yazılır.")]));
+  $("#plan").replaceChildren(...(adimlar ? adimlar.map(p => el("li", "", `${adi(p.ajan)}: ${p.ozet || p.gorev}`)) : [el("li", "bos", "Müdür işi böldüğünde plan bu tahtaya yazılır.")]));
 }
 function planDurum(no, sinif) {
   const li = $("#plan").children[no - 1];
@@ -149,7 +149,7 @@ function mesgul(e) {
   $("#durdur").hidden = !e; $("#durdur").disabled = false;
   $("#durum").textContent = e ? "Çalışıyor" : "Hazır"; $("#durum").className = "durum" + (e ? " calisiyor" : "");
 }
-function adi(id) { return id === "mudur" ? ofis.ekip.mudur.ad : (ofis.ekip.ajanlar.find(a => a.id === id) || {ad: id || "Ajan"}).ad; }
+function adi(id) { return id === "mudur" ? sahne.mudur.ad : (sahne.ajanlar.find(a => a.id === id) || {ad: id || "Ajan"}).ad; }
 function satir(o, baslik, detay, sinif) {
   const li = el("li", sinif), kutu = $("#akis"), altta = kutu.scrollHeight - kutu.scrollTop - kutu.clientHeight < 40;
   li.append(el("time", null, o.saat));
@@ -161,7 +161,7 @@ function satir(o, baslik, detay, sinif) {
 function olay(o) {
   const a = o.ajan, arac = ofis.araclar[o.arac] || o.arac;
   switch (o.tur) {
-    case "basladi": satir(o, "Yeni iş geldi", `${o.metin}\n\nModel: ${o.model}`); break;
+    case "basladi": if (o.ekip) { sahne = o.ekip; ciz(); } satir(o, "Yeni iş geldi", `${o.metin}\n\nModel: ${o.model}`); break;
     case "mudur": masaDurum("mudur", "calisiyor", o.metin); satir(o, `${adi("mudur")}: ${o.metin}`); break;
     case "plan": masaDurum("mudur", ""); planCiz(o.adimlar); satir(o, `Plan hazır, ${o.adimlar.length} adım`); break;
     case "adim_basladi": masaDurum(a, "calisiyor", "Çalışıyor:", o.metin); planDurum(o.adim, "calisiyor"); satir(o, `${adi(a)} işe başladı`, o.metin); break;
@@ -186,7 +186,7 @@ function olay(o) {
 function izle(id) {
   if (kaynak) kaynak.close();
   aktif = id; let son = -1;
-  ciz(); planCiz(); $("#akis").replaceChildren(); $("#rapor").hidden = true; uyar();
+  sahne = ofis.ekip; ciz(); planCiz(); $("#akis").replaceChildren(); $("#rapor").hidden = true; uyar();
   kaynak = new EventSource(`/api/isler/${id}/olaylar`);
   // Baglanti koparsa akis bastan gelir; gorulen olaylar atlanir.
   kaynak.onmessage = e => { const o = JSON.parse(e.data); if (o.no > son) { son = o.no; olay(o); } };
@@ -251,7 +251,7 @@ function pencereAc(id) {
   $("#pencere").showModal();
 }
 async function ekipKaydet(e) {
-  try { ofis.ekip = await api("/api/ekip", {method: "PUT", body: JSON.stringify(e)}); ciz(); $("#pencere").close(); }
+  try { sahne = ofis.ekip = await api("/api/ekip", {method: "PUT", body: JSON.stringify(e)}); ciz(); $("#pencere").close(); }
   catch (h) { $("#pHata").textContent = h.message; }
 }
 $("#ajanForm").onsubmit = e => {
@@ -278,8 +278,9 @@ $("#yeni").onclick = () => pencereAc(null);
 
 (async () => {
   try {
-    ofis = await api("/api/ofis"); ciz(); planCiz(); mesgul(!!ofis.aktif);
-    if (ofis.aktif) izle(ofis.aktif);
+    ofis = await api("/api/ofis"); sahne = ofis.ekip; ciz(); planCiz(); mesgul(!!ofis.aktif);
+    const istenen = new URLSearchParams(location.search).get("is");
+    if (ofis.aktif || istenen) izle(ofis.aktif || istenen);
     modelDoldur($("#model"), ofis.model);
     await gecmis();
     modeller = await api("/api/modeller"); modelDoldur($("#model"), ofis.model);

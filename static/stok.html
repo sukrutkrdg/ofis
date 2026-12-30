@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Art Stock | Ajan Ofisi</title>
+<link rel="stylesheet" href="/static/ofis.css">
+</head>
+<body>
+<header>
+  <h1>Ajan Ofisi</h1>
+  <nav><a href="/">Ofis</a><a href="/stok" aria-current="page">Art Stock</a></nav>
+</header>
+<main class="stok">
+  <p id="uyari" role="alert" hidden></p>
+  <section>
+    <div class="baslikSatiri"><h2>Adobe durumu</h2><span class="soluk" id="veriTarihi"></span></div>
+    <div class="ozet">
+      <div><h3>Kabul oranı</h3><div class="oran" id="oran"></div><p class="not" id="oranNot"></p></div>
+      <div><h3>Ret sebepleri</h3><div id="retler"></div></div>
+      <div><h3>Şimdi hazırlanacak günler</h3><ul class="duzListe" id="takvim"></ul></div>
+    </div>
+  </section>
+  <section>
+    <div class="baslikSatiri"><h2>Satan kalıplar</h2><span class="soluk" id="satanHafta"></span></div>
+    <ul class="duzListe" id="satan"></ul>
+  </section>
+  <section>
+    <div class="baslikSatiri"><h2>Üretim fikirleri</h2><button class="ana" id="fikirUret">Ajanlardan fikir iste</button></div>
+    <p class="not">Onayladığın fikirler 5080'in üretim kuyruğuna girer.</p>
+    <div class="fikirler" id="fikirler"></div>
+  </section>
+  <section>
+    <div class="baslikSatiri"><h2>Yüklemeye aday görseller</h2><button id="denetle">Klasörü denetle</button><button class="ana" id="paketle" disabled>Onaylıları paketle</button></div>
+    <p class="not" id="denetimNot"></p>
+    <progress id="ilerleme" hidden></progress>
+    <div class="galeri" id="galeri"></div>
+    <button id="dahaFazla" hidden>Daha fazla göster</button>
+  </section>
+</main>
+<script src="/static/stok.js"></script>
+</body>
+</html>

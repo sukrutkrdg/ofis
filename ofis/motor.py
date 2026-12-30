@@ -58,7 +58,9 @@ def plan_coz(metin: str, ekip: Ekip) -> list[dict]:
 
 
 class Is:
-    def __init__(self, istek: str, ekip: Ekip):
+    def __init__(self, istek: str, ekip: Ekip, plan: list[dict] | None = None, bitince=None):
+        # plan verilirse mudur planlamaz; bitince(sonuclar) teslim metnini dondurur.
+        self.hazir_plan, self.bitince = plan, bitince
         self.id = datetime.now().strftime("%Y%m%d-%H%M%S-") + uuid.uuid4().hex[:4]
         self.istek, self.ekip = istek, ekip
         self.klasor = ayarlar.VERI / "isler" / self.id
@@ -145,7 +147,7 @@ Yalnızca şu biçimde JSON döndür:
         sonuclar: list[str] = []
 
         def basla(i):
-            self.yay("adim_basladi", adim=i + 1, ajan=plan[i]["ajan"], metin=plan[i]["gorev"])
+            self.yay("adim_basladi", adim=i + 1, ajan=plan[i]["ajan"], metin=plan[i].get("ozet") or plan[i]["gorev"])
 
         def bitti(cikti):
             i = len(sonuclar)
@@ -182,14 +184,18 @@ Yalnızca şu biçimde JSON döndür:
 
     def calistir(self):
         try:
-            self.yay("basladi", metin=self.istek, model=varsayilan_model())
-            self.yay("mudur", metin="İşi planlıyor")
-            plan = self._planla()
+            self.yay("basladi", metin=self.istek, model=varsayilan_model(),
+                     ekip=self.ekip.model_dump() if self.hazir_plan else None)
+            if self.hazir_plan:
+                plan = self.hazir_plan
+            else:
+                self.yay("mudur", metin="İşi planlıyor")
+                plan = self._planla()
             self.yay("plan", adimlar=plan)
             self._kontrol()
             sonuclar = self._ekibi_calistir(plan)
             self._kontrol()
-            self.rapor = self._teslim(plan, sonuclar)
+            self.rapor = self.bitince(sonuclar) if self.bitince else self._teslim(plan, sonuclar)
             (self.klasor / "rapor.md").write_text(self.rapor, encoding="utf-8")
             self.durum = "bitti"
         except Exception as e:
@@ -238,10 +244,10 @@ class Ofis:
     def mesgul(self) -> bool:
         return bool(self.aktif and self.aktif.durum == "calisiyor")
 
-    def baslat(self, istek: str, ekip: Ekip) -> Is | None:
+    def baslat(self, istek: str, ekip: Ekip, plan=None, bitince=None) -> Is | None:
         with self._kilit:
             if self.mesgul():
                 return None
-            self.aktif = Is(istek, ekip)
+            self.aktif = Is(istek, ekip, plan, bitince)
             threading.Thread(target=self.aktif.calistir, daemon=True).start()
             return self.aktif
