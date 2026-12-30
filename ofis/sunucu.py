@@ -195,6 +195,20 @@ def stok_paketle():
         raise HTTPException(422, str(e))
 
 
+class PaketAdi(BaseModel):
+    ad: str
+
+
+@app.post("/api/stok/yuklendi")
+def stok_yuklendi(p: PaketAdi):
+    try:
+        return {"tasinan": stok.yuklendi(p.ad)}
+    except KeyError:
+        raise HTTPException(404, "Paket bulunamadı")
+    except OSError as e:
+        raise HTTPException(422, str(e))
+
+
 @app.post("/api/stok/fikir-uret")
 def stok_fikir_uret():
     ekip, plan = stok.ekip_plani()

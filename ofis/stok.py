@@ -1,6 +1,6 @@
 """Art Stock: yukleme klasorunu denetler, onaylari tutar, paketler ve uretim kuyrugunu yazar.
 
-Hicbir dosyayi silmez veya tasimaz; onaylananlari ayri bir klasore kopyalar.
+Hicbir dosyayi silmez. Onaylananlari pakete kopyalar; yuklenenleri tekrar secilmesin diye arsive tasir.
 """
 import base64
 import calendar
@@ -57,9 +57,15 @@ def _yaz(ad: str, veri) -> None:
 
 def yollar() -> dict:
     masa = Path.home() / "Desktop"
-    a = {"yukleme": str(masa / "Adobe_Yukle_Secilmis" / "gorsel"), "onayli": str(masa / "Adobe_Onayli"),
+    a = {"yukleme": str(masa / "Adobe_Yukle_Secilmis" / "gorsel"),
+         "yukleme2": str(masa / "HiperNis_4K" / "gorsel"), "onayli": str(masa / "Adobe_Onayli"),
+         "arsiv": str(masa / "Adobe_Yuklendi"),
          "kuyruk": str(masa / "resim" / "output" / "onayli_fikirler.jsonl")} | _oku("ayar.json", {})
     return {k: Path(v) for k, v in a.items()}
+
+
+def kaynak_yolu(ad: str, kayit: dict) -> Path:
+    return yollar()[kayit.get(ad, {}).get("klasor", "yukleme")] / ad
 
 
 # ---------- olcum ----------
@@ -220,13 +226,20 @@ class Denetim:
             self.ilerleme["calisiyor"] = False
 
     def olcum(self):
-        kaynak = yollar()["yukleme"]
-        with open(kaynak / "adobe_upload.csv", encoding="utf-8-sig", newline="") as f:
-            satir = {r["Filename"]: r for r in csv.DictReader(f)}
+        satir, nerede, dosyalar = {}, {}, []
+        for anahtar in ("yukleme", "yukleme2"):  # ikinci klasor istege bagli
+            kaynak = yollar().get(anahtar)
+            if not kaynak or (anahtar == "yukleme2" and not (kaynak / "adobe_upload.csv").is_file()):
+                continue
+            with open(kaynak / "adobe_upload.csv", encoding="utf-8-sig", newline="") as f:
+                satir = {r["Filename"]: r for r in csv.DictReader(f)} | satir
+            for p in sorted(kaynak.glob("*.jpg")):
+                if p.name not in nerede:
+                    nerede[p.name] = anahtar
+                    dosyalar.append(p)
         eski = _oku("denetim.json", {})
         kucukler = klasor() / "kucuk"
         kucukler.mkdir(exist_ok=True)
-        dosyalar = sorted(kaynak.glob("*.jpg"))
         self.ilerleme["toplam"] = len(dosyalar)
 
         def bir(p: Path):
@@ -238,6 +251,7 @@ class Denetim:
                     k = olc(p, kucukler / p.name) | {"boyut": boyut}
                 except (OSError, ValueError):  # yarim kopyalanmis dosya: sonraki denetimde yeniden denenir
                     return p.name, None
+            k["klasor"] = nerede[p.name]
             k["baslik"] = satir.get(p.name, {}).get("Title", "")
             self.ilerleme["n"] += 1
             return p.name, k
@@ -246,7 +260,9 @@ class Denetim:
             kayit = {a: k for a, k in h.map(bir, dosyalar) if k}
         if self.dur.is_set():
             return
-        for a, (d, s) in karar_ver(kayit, _oku("adobe.json", {}), set(_oku("paketli.json", []))).items():
+        # Arsive tasinanlar klasorde yok ama kayitta kalir: ayni konunun kopyalari yeniden aday olmasin.
+        kayit = _oku("arsiv.json", {}) | kayit
+        for a, (d, s) in karar_ver(kayit, _oku("adobe.json", {}), set(_oku("paketli.json", [])) | set(_oku("arsiv.json", {}))).items():
             kayit[a] |= {"durum": d, "sebep": s}
         _yaz("denetim.json", kayit)
 
@@ -284,6 +300,7 @@ def ozet() -> dict:
             "kabul_orani": round(100 * adobe["kabul"] / (adobe["kabul"] + toplam_ret)) if toplam_ret else None,
             "denetim": Counter(k["durum"] for k in kayit.values()),
             "onayli": sum(v == "onay" and a not in paketli for a, v in karar.items()),
+            "paketler": [{"ad": p["ad"], "sayi": p["sayi"]} for p in _oku("paketler.json", [])],
             "takvim": takvim(date.today())}
 
 
@@ -314,7 +331,7 @@ def paketle() -> dict:
         y, kayit = yollar(), _oku("denetim.json", {})
         paketli = _oku("paketli.json", [])
         secili = [a for a, v in _oku("karar.json", {}).items()
-                  if v == "onay" and a not in paketli and "ai" in kayit.get(a, {}) and (y["yukleme"] / a).exists()]
+                  if v == "onay" and a not in paketli and "ai" in kayit.get(a, {}) and kaynak_yolu(a, kayit).exists()]
         if not secili:
             raise ValueError("Paketlenecek yeni onaylı görsel yok")
         hedef = y["onayli"] / datetime.now().strftime("%Y-%m-%d_%H%M%S")
@@ -328,12 +345,49 @@ def paketle() -> dict:
                 w = csv.writer(f)
                 w.writerow(["Filename", "Title", "Keywords", "Category", "Releases"])
                 for a in adlar:
-                    shutil.copy2(y["yukleme"] / a, hedef / grup / a)
+                    shutil.copy2(kaynak_yolu(a, kayit), hedef / grup / a)
                     ai = kayit[a]["ai"]
                     w.writerow([a, ai["baslik"], ", ".join(ai["etiketler"]), ai["kategori"], ""])
             sayi[grup] = len(adlar)
         _yaz("paketli.json", paketli + secili)
+        _yaz("paketler.json", _oku("paketler.json", []) + [{"ad": hedef.name, "adlar": secili, "sayi": sayi}])
         return {"klasor": str(hedef), "sayi": sayi}
+
+
+def _arsivle(adlar: list[str]) -> int:
+    """Orijinalleri arsive tasir. Kayit tasimadan once yazilir; yarida kesilirse yeniden calistirmak yeterli."""
+    y, kayit = yollar(), _oku("denetim.json", {})
+    hedef = y["arsiv"] / "gorsel"
+    hedef.mkdir(parents=True, exist_ok=True)
+    _yaz("arsiv.json", _oku("arsiv.json", {}) | {a: kayit[a] for a in adlar if a in kayit})
+    n = 0
+    for a in adlar:
+        kaynak = kaynak_yolu(a, kayit)
+        if kaynak.is_file() and not (hedef / a).exists():
+            shutil.move(kaynak, hedef / a)
+            n += 1
+    return n
+
+
+def yuklendi(ad: str) -> int:
+    """Paket Adobe'a yuklendi: paket klasoru ve orijinaller arsive gider."""
+    with _kilit:
+        paketler = _oku("paketler.json", [])
+        p = next((x for x in paketler if x["ad"] == ad), None)
+        if not p:
+            raise KeyError(ad)
+        n = _arsivle(p["adlar"])
+        y = yollar()
+        if (y["onayli"] / ad).is_dir():
+            shutil.move(y["onayli"] / ad, y["arsiv"] / ad)
+        _yaz("paketler.json", [x for x in paketler if x["ad"] != ad])
+        return n
+
+
+def eski_yuklenenleri_arsivle() -> int:
+    with _kilit:
+        bekleyen = {a for p in _oku("paketler.json", []) for a in p["adlar"]}
+        return _arsivle([a for a, k in _oku("denetim.json", {}).items() if k["durum"] == "yuklendi" and a not in bekleyen])
 
 
 # ---------- takvim ----------

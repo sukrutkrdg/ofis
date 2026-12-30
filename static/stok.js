@@ -34,6 +34,15 @@ function fikirCiz(o) {
     k.append(el("h3", null, f.konu), el("p", null, f.neden), d, g); return k;
   }) : [el("p", "not", o.mesgul ? "Ajanlar çalışıyor. İlerlemeyi Ofis ekranında izleyebilirsin." : "Bekleyen fikir yok.")]));
 }
+function paketCiz(o) {
+  $("#paketBolumu").hidden = !o.paketler.length;
+  $("#paketler").replaceChildren(...o.paketler.map(p => {
+    const l = el("li"), s = p.sayi;
+    l.append(el("strong", null, p.ad + " "), el("span", null, `${(s.insansiz || 0) + (s.insan_var || 0)} görsel${s.insan_var ? `, ${s.insan_var} tanesinde insan var` : ""} `),
+      dugme("Adobe'a yükledim", "", async () => { await api("/api/stok/yuklendi", {ad: p.ad}); await yenile(); }));
+    return l;
+  }));
+}
 function dugmeDurumu() { $("#paketle").disabled = !onayli; $("#paketle").textContent = onayli ? `Onaylı ${onayli} görseli paketle` : "Onaylıları paketle"; }
 function kart(g) {
   const k = el("article", "gorsel " + g.karar), r = el("img"), d = el("div", "dugmeler");
@@ -59,7 +68,7 @@ function denetimCiz(o) {
 }
 async function yenile() {
   try {
-    const o = await api("/api/stok"); ozetCiz(o); denetimCiz(o); onayli = o.onayli; dugmeDurumu();
+    const o = await api("/api/stok"); ozetCiz(o); denetimCiz(o); paketCiz(o); onayli = o.onayli; dugmeDurumu();
     if (!$("#fikirler details[open]")) fikirCiz(o);
     const l = await api("/api/stok/adaylar");
     if (l.length !== sonAday) { const ilk = liste.length; liste = l; sonAday = l.length; if (ilk < gosterilen || l.length < ilk) galeriCiz(); else $("#dahaFazla").hidden = false; }

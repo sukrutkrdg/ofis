@@ -29,10 +29,13 @@ Anthropic anahtarı şart değildir.
 3. **Onayla, sonra paketle:** Onaylananlar CSV'siyle birlikte `Masaüstü/Adobe_Onayli` klasörüne kopyalanır.
    İnsan görünenler ayrı klasördedir.
 
-Program Adobe'a dosya göndermez, hiçbir görseli silmez veya taşımaz. Yüklerken "Created using generative AI tools"
+4. **Adobe'a yükledim:** Paketi yükledikten sonra bas. Paket ve orijinalleri `Masaüstü/Adobe_Yuklendi` klasörüne
+   taşınır; aynı konunun kopyaları da bir daha önerilmez.
+
+Program Adobe'a kendisi dosya göndermez ve hiçbir görseli silmez. Yüklerken "Created using generative AI tools"
 kutusunu her dosyada işaretle; `insan_var` paketinde "People and Property are fictional" kutusunu da işaretle.
 Adobe sayıları (`data/stok/adobe.json`) elle alınmış bir kopyadır, kendiliğinden güncellenmez.
-Klasör yolları `data/stok/ayar.json` ile değiştirilebilir (`yukleme`, `onayli`, `kuyruk`).
+Klasör yolları `data/stok/ayar.json` ile değiştirilebilir (`yukleme`, isteğe bağlı ikinci kaynak `yukleme2`, `onayli`, `arsiv`, `kuyruk`).
 
 ## Bilinmesi gerekenler
 

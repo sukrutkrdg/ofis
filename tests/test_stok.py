@@ -13,7 +13,7 @@ from ofis import ayarlar, stok, sunucu
 @pytest.fixture
 def ortam(tmp_path, monkeypatch):
     monkeypatch.setattr(ayarlar, "VERI", tmp_path / "data")
-    y = {"yukleme": tmp_path / "gorsel", "onayli": tmp_path / "onayli", "kuyruk": tmp_path / "uretim" / "k.jsonl"}
+    y = {"yukleme": tmp_path / "gorsel", "onayli": tmp_path / "onayli", "arsiv": tmp_path / "arsiv", "kuyruk": tmp_path / "uretim" / "k.jsonl"}
     y["yukleme"].mkdir(); y["kuyruk"].parent.mkdir()
     monkeypatch.setattr(stok, "yollar", lambda: y)
     basliklar = {"a.jpg": "Red silk ribbon on green backdrop", "b.jpg": "Red silk ribbon on green table at dawn",
@@ -60,6 +60,35 @@ def test_onay_ve_paket(ortam):
     assert [a["ad"] for a in c.get("/api/stok/adaylar").json()] == ["e.jpg"]
     assert c.get("/api/stok/kucuk/a.jpg").status_code == 200
     assert c.get("/api/stok/kucuk/..%2Fkarar.json").status_code == 404
+
+
+def test_yuklenen_arsive_gider_ve_kopyasi_aday_olmaz(ortam):
+    c = TestClient(sunucu.app)
+    c.post("/api/stok/karar", json={"ad": "a.jpg", "karar": "onay"})
+    c.post("/api/stok/paketle")
+    ad = c.get("/api/stok").json()["paketler"][0]["ad"]
+    assert c.post("/api/stok/yuklendi", json={"ad": "../x"}).status_code == 404
+    assert c.post("/api/stok/yuklendi", json={"ad": ad}).json() == {"tasinan": 1}
+    assert not (ortam["yukleme"] / "a.jpg").exists() and (ortam["arsiv"] / "gorsel" / "a.jpg").exists()
+    assert (ortam["arsiv"] / ad / "insansiz" / "a.jpg").exists() and not (ortam["onayli"] / ad).exists()
+    stok.Denetim().olcum()
+    durum = {a: k["durum"] for a, k in stok._oku("denetim.json", {}).items()}
+    assert durum["a.jpg"] == "yuklendi" and durum["b.jpg"] == "benzer"
+    assert stok.eski_yuklenenleri_arsivle() == 1  # c.jpg
+    assert stok.eski_yuklenenleri_arsivle() == 0
+
+
+def test_ikinci_klasor(ortam, tmp_path):
+    ikinci = tmp_path / "ikinci"
+    ikinci.mkdir()
+    (ortam["yukleme"] / "e.jpg").rename(ikinci / "z.jpg")
+    (ikinci / "adobe_upload.csv").write_text("Filename,Title\nz.jpg,Green jade stone\n", encoding="utf-8")
+    ortam["yukleme2"] = ikinci
+    d = stok.Denetim(); d.olcum(); d.metadata()
+    stok.karar("z.jpg", "onay")
+    stok.paketle()
+    assert stok.yuklendi(stok._oku("paketler.json", [])[0]["ad"]) == 1
+    assert not (ikinci / "z.jpg").exists() and (ortam["arsiv"] / "gorsel" / "z.jpg").exists()
 
 
 def test_fikirler_ve_kuyruk(ortam):
