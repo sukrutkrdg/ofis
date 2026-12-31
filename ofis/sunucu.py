@@ -221,7 +221,7 @@ def stok_yuklendi(p: PaketAdi):
 @app.post("/api/stok/fikir-uret")
 def stok_fikir_uret():
     ekip, plan = stok.ekip_plani()
-    i = ofis.baslat("Art Stock: yeni görsel fikirleri", ekip, plan, stok.fikir_ekle)
+    i = ofis.baslat("Art Stock: yeni görsel fikirleri", ekip, plan, stok.fikir_bitti)
     if not i:
         raise HTTPException(409, "Ofis şu an başka bir iş üzerinde çalışıyor")
     return {"id": i.id}

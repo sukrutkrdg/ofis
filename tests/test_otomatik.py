@@ -32,14 +32,41 @@ def test_haftalik_dongu(tmp_path, monkeypatch):
     assert cagri[-1] == "fikir"
 
 
-def test_otomatik_fikir_kuyruga_gider(tmp_path, monkeypatch):
+def test_onay_muduru(tmp_path, monkeypatch):
     monkeypatch.setattr(ayarlar, "VERI", tmp_path)
     monkeypatch.setattr(stok, "yollar", lambda: {"kuyruk": tmp_path / "k.jsonl"})
-    f = {"konu": "a", "baslik": "Pastel eggs on linen", "prompt": "Soft studio scene with pastel eggs and empty space",
-         "tur": "efekt", "oran": "1:1", "neden": "n"}
-    rapor = stok.otomatik_fikir_bitti(["", json.dumps({"fikirler": [f]}), '{"elenenler": []}'])
-    assert "otomatik üretime gönderildi" in rapor and "Onaylamak" not in rapor
-    assert len((tmp_path / "k.jsonl").read_text(encoding="utf-8").splitlines()) == 1
+    monkeypatch.setattr(stok, "konu_anahtari", lambda b: b)
+    ham = [{"konu": f"k{i}", "baslik": f"Title number {i}", "prompt": f"Soft studio scene {i} with pastel eggs and empty space",
+            "tur": "efekt", "oran": "1:1", "neden": "n", "puan": 10} for i in range(1, 11)]
+    puan = [7, 9, 6, 8, 10, 7, 8, 9]  # 9. fikre puan yok, 10. fikrin puani gecersiz; yazarin kendi puani sayilmaz
+    puanlar = [{"no": i, "puan": p, "gerekce": "g"} for i, p in enumerate(puan, 1)] + [{"no": 10, "puan": 99}]
+    adimlar = ["", json.dumps({"fikirler": ham}), '{"elenenler": [{"no": 5, "sebep": "klişe"}]}', json.dumps({"puanlar": puanlar})]
+
+    assert "onayını bekliyor" in stok.fikir_bitti(adimlar)  # otomatik kapali: onay kullanicida
+    assert not (tmp_path / "k.jsonl").exists()
+    (tmp_path / "stok" / "fikirler.json").unlink()
+
+    stok.otomatik_yaz(acik=True)
+    rapor = stok.fikir_bitti(adimlar)
+    kuyruk = [json.loads(x)["baslik"][-1] for x in (tmp_path / "k.jsonl").read_text(encoding="utf-8").splitlines()]
+    assert kuyruk == ["2", "8", "4", "7", "1", "6"]
+    assert rapor.startswith("## 6 fikir onaylandı") and "puansız" in rapor and stok.otomatik()["son_fikir"] > 0
+    assert not [f for f in stok._oku("fikirler.json", []) if f["durum"] == "bekliyor"]
+
+
+def test_onay_yoksa_ertesi_gun_yeniden_dener(tmp_path, monkeypatch):
+    monkeypatch.setattr(ayarlar, "VERI", tmp_path)
+    t = 1_800_000_000
+    stok.otomatik_yaz(acik=True, son_denetim=t + stok.HAFTA)
+    cagri = []
+    baslat = lambda: (cagri.append(1), True)[1]
+    stok.otomatik_tur(t, baslat, None)
+    with pytest.raises(ValueError):  # is "hata" ile biter, son_fikir ilerlemez
+        stok.fikir_bitti(["", "bozuk", "bozuk", "bozuk"])
+    stok.otomatik_tur(t + 3600, baslat, None)
+    assert len(cagri) == 1
+    stok.otomatik_tur(t + stok.GUN, baslat, None)
+    assert len(cagri) == 2
 
 
 @pytest.mark.parametrize("son,saat,beklenen", [

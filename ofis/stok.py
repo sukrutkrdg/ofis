@@ -10,6 +10,7 @@ import json
 import re
 import shutil
 import threading
+import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timedelta
 from pathlib import Path
@@ -452,6 +453,7 @@ def fikir_suz(ham: list, elenen: dict[int, str], gecmis: set[str]) -> tuple[list
             continue
         gorulen.add(anahtar)
         iyi.append({"konu": konu, "baslik": baslik, "prompt": prompt[:900], "neden": str(f.get("neden") or "")[:300],
+                    "puan": f.get("puan"), "gerekce": f.get("gerekce", ""),
                     "tur": f.get("tur") if f.get("tur") in TURLER else "fotograf",
                     "oran": f.get("oran") if f.get("oran") in ORANLAR else "3:2"})
     return iyi, notlar
@@ -468,6 +470,13 @@ def fikir_ekle(sonuclar: list[str]) -> str:
     for e in json_bul(sonuclar[2], "elenenler"):
         if isinstance(e, dict) and str(e.get("no", "")).isdigit():
             elenen[int(e["no"])] = str(e.get("sebep") or "denetçi eledi")
+    puanlar = {}
+    for e in json_bul(sonuclar[3], "puanlar") if len(sonuclar) > 3 else []:
+        if isinstance(e, dict) and re.fullmatch(r"\d+", str(e.get("no", ""))) and re.fullmatch(r"[1-9]|10", str(e.get("puan", ""))):
+            puanlar[int(e["no"])] = (int(e["puan"]), str(e.get("gerekce") or "")[:300])
+    for i, f in enumerate(ham, 1):
+        if isinstance(f, dict):  # yazarin kendine verdigi puan sayilmaz
+            f["puan"], f["gerekce"] = puanlar.get(i, (None, ""))
     with _kilit:
         iyi, notlar = fikir_suz(ham, elenen, gecmis_konular())
         damga = datetime.now().strftime("%Y%m%d%H%M%S")
@@ -497,6 +506,7 @@ def fikir_karar(kimlik: str, onay: bool) -> None:
 
 # ---------- otomatik duzen ----------
 HAFTA, GUN = 7 * 86400, 86400
+ONAY_PUANI, EN_COK_ONAY = 7, 6
 
 
 def otomatik() -> dict:
@@ -511,14 +521,33 @@ def otomatik_yaz(**degisen) -> dict:
 
 
 def otomatik_fikir_bitti(sonuclar: list[str]) -> str:
-    """Denetciden gecen fikirleri kullanici adina uretim kuyruguna koyar."""
+    """Onay Muduru'nun yeterli puan verdigi en iyi fikirleri uretime koyar, kalanini reddeder.
+
+    Hic fikir onaylanmazsa son_fikir ilerlemez; otomatik_tur ertesi gun yeniden dener.
+    """
     onceki = {f["id"] for f in _oku("fikirler.json", [])}
-    rapor = fikir_ekle(sonuclar)
-    yeni = [f["id"] for f in _oku("fikirler.json", []) if f["id"] not in onceki and f["durum"] == "bekliyor"]
-    for k in yeni:
-        fikir_karar(k, True)
-    return rapor.replace("fikir onayını bekliyor", "fikir otomatik üretime gönderildi").replace(
-        "\n\nOnaylamak için Art Stock ekranını aç.", "")
+    fikir_ekle(sonuclar)
+    yeni = [f for f in _oku("fikirler.json", []) if f["id"] not in onceki]
+    sirali = sorted(yeni, key=lambda f: -(f["puan"] or 0))
+    onayli = [f for f in sirali if (f["puan"] or 0) >= ONAY_PUANI][:EN_COK_ONAY]
+    for f in sirali:
+        fikir_karar(f["id"], f in onayli)
+    if onayli:
+        otomatik_yaz(son_fikir=time.time())
+
+    def satir(f):
+        return f"- **{f['konu']}** ({f['puan'] or 'puansız'}{'/10' if f['puan'] else ''}): {f['gerekce'] or f['neden']}"
+    rapor = f"## {len(onayli)} fikir onaylandı ve üretime gönderildi\n\n" + "\n".join(map(satir, onayli))
+    if kalan := [f for f in sirali if f not in onayli]:
+        rapor += "\n\n### Onaylanmayanlar\n\n" + "\n".join(map(satir, kalan))
+    if elenen := len(json_bul(sonuclar[1], "fikirler")) - len(yeni):
+        rapor += f"\n\n{elenen} fikri de Kural Denetçisi veya otomatik kurallar eledi."
+    return rapor
+
+
+def fikir_bitti(sonuclar: list[str]) -> str:
+    """Otomatik duzen acikken Onay Muduru karar verir, kapaliyken fikirler kullaniciyi bekler."""
+    return otomatik_fikir_bitti(sonuclar) if otomatik()["acik"] else fikir_ekle(sonuclar)
 
 
 def otomatik_tur(simdi: float, fikir_baslat, denetim_baslat) -> None:
@@ -528,7 +557,7 @@ def otomatik_tur(simdi: float, fikir_baslat, denetim_baslat) -> None:
         return
     if simdi - o["son_fikir"] >= HAFTA:
         if fikir_baslat():
-            otomatik_yaz(son_fikir=simdi)
+            otomatik_yaz(son_fikir=simdi - HAFTA + GUN)  # basarili bitince bugune cekilir
     elif simdi - o["son_denetim"] >= GUN and denetim_baslat():
         otomatik_yaz(son_denetim=simdi)
 
@@ -563,4 +592,12 @@ def ekip_plani() -> tuple[ayarlar.Ekip, list[dict]]:
          "gorev": "Fikirleri sırayla 1'den numaralandırarak denetle. Şunları ele: birbirine çok benzeyenler, yapay zekânın bozacağı "
                   "sahneler (kalabalık, el, saat, tekrarlı ince detay, yazı), marka veya telif riski, alıcısı belirsiz olanlar.\n\n"
                   'Yalnızca JSON döndür: {"elenenler": [{"no": 3, "sebep": "kısa Türkçe sebep"}]}. Sorun yoksa liste boş olsun.'},
+        {"ajan": "onay", "ozet": "Trendleri değerlendir, fikirleri puanla", "girdiler": [1, 2, 3], "cikti": 'Yalnızca JSON: {"puanlar": [...]}',
+         "gorev": f"Bugün {date.today().isoformat()}. Fikirleri sırayla 1'den numaralandır ve HER BİRİNE 1-10 arası tam sayı puan ver. "
+                  "Önce dayandığı trendi değerlendir: talep gerçek mi, alıcısı belli mi, hedef güne yetişir mi "
+                  "(Adobe incelemesi 8 haftaya kadar sürebilir), konu doymuş mu. Sonra görseli değerlendir: yazı alanı var mı, "
+                  "yapay zekâ kusursuz üretebilir mi, bizim ret sebeplerimize takılır mı.\n\n"
+                  f"{veri}\n\nPuanlar: 9-10 kesin üretilmeli, 7-8 iyi, 5-6 sıradan, 1-4 zayıf. Fikirleri birbiriyle kıyasla; "
+                  f"en fazla {EN_COK_ONAY} fikir 7 ve üzeri alsın. Denetçinin elediklerine 1 ver.\n\n"
+                  'Yalnızca JSON döndür: {"puanlar": [{"no": 1, "puan": 8, "gerekce": "trend ve satış açısından tek cümle Türkçe"}]}'},
     ]

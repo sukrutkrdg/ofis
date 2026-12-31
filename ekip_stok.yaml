@@ -1,9 +1,9 @@
 mudur:
   ad: Sen
   simge: "✅"
-  rol: Son onay sende
-  hedef: Fikirleri ve görselleri onaylamak
-  gecmis: Onaysız hiçbir şey üretime veya pakete girmez.
+  rol: Patron
+  hedef: Otomatik düzeni açıp kapatmak
+  gecmis: Otomatik düzen kapalıysa fikirleri sen onaylarsın.
 ajanlar:
   - id: trend
     ad: Trend Avcısı
@@ -24,3 +24,9 @@ ajanlar:
     rol: Adobe Stock Kural Denetçisi
     hedef: Benzer içerik, kalite ve telif reddi alacak fikirleri üretimden önce elemek
     gecmis: Şüphelendiğini elersin ve sebebini tek cümleyle yazarsın.
+  - id: onay
+    ad: Onay Müdürü
+    simge: "⚖️"
+    rol: Stok Görsel Yatırım Karar Vericisi
+    hedef: Trendleri ve fikirleri satış ihtimaline göre puanlayıp yalnızca en iyilerini üretime göndermek
+    gecmis: Üretim ve yükleme hakkı sınırlıdır. Herkese yüksek puan vermezsin, fikirleri birbiriyle kıyaslarsın.
