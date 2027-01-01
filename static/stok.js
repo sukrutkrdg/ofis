@@ -36,7 +36,7 @@ function fikirCiz(o) {
 }
 function otomatikCiz(o) {
   $("#otomatik").checked = o.otomatik.acik; $("#otomatikNot").hidden = !o.otomatik.acik;
-  $("#sonFikir").textContent = o.otomatik.son_fikir ? `Sıradaki: ${new Date((o.otomatik.son_fikir + 7 * 86400) * 1000).toLocaleDateString("tr", {day: "numeric", month: "long"})}` : "";
+  $("#sonFikir").textContent = o.otomatik.son_fikir ? `Sıradaki: ${new Date((o.otomatik.son_fikir + 86400) * 1000).toLocaleDateString("tr", {day: "numeric", month: "long", hour: "2-digit", minute: "2-digit"})}` : "";
 }
 $("#otomatik").onchange = async e => {
   uyar(); try { await fetch("/api/stok/otomatik", {method: "PUT", headers: {"Content-Type": "application/json"}, body: JSON.stringify({acik: e.target.checked})}); } catch (h) { uyar(h.message); } yenile();

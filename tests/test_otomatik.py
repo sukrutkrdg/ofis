@@ -28,7 +28,7 @@ def test_haftalik_dongu(tmp_path, monkeypatch):
     stok.otomatik_tur(t + 60, fikir(True), denetim)
     stok.otomatik_tur(t + 120, fikir(True), denetim)
     assert cagri == ["fikir", "fikir", "denetim"]
-    stok.otomatik_tur(t + stok.HAFTA, fikir(True), denetim)
+    stok.otomatik_tur(t + stok.FIKIR_ARASI, fikir(True), denetim)
     assert cagri[-1] == "fikir"
 
 
@@ -36,8 +36,8 @@ def test_onay_muduru(tmp_path, monkeypatch):
     monkeypatch.setattr(ayarlar, "VERI", tmp_path)
     monkeypatch.setattr(stok, "yollar", lambda: {"kuyruk": tmp_path / "k.jsonl"})
     monkeypatch.setattr(stok, "konu_anahtari", lambda b: b)
-    ham = [{"konu": f"k{i}", "baslik": f"Title number {i}", "prompt": f"Soft studio scene {i} with pastel eggs and empty space",
-            "tur": "efekt", "oran": "1:1", "neden": "n", "puan": 10} for i in range(1, 11)]
+    ham = [{"konu": f"k{i}", "baslik": f"{ad} still life {i}", "prompt": f"Soft studio scene {i} with pastel eggs and empty space",
+            "tur": "efekt", "oran": "1:1", "neden": "n", "puan": 10} for i, ad in enumerate("Teapot Lantern Basket Compass Feather Kettle Pinecone Seashell Typewriter Umbrella".split(), 1)]
     puan = [7, 9, 6, 8, 10, 7, 8, 9]  # 9. fikre puan yok, 10. fikrin puani gecersiz; yazarin kendi puani sayilmaz
     puanlar = [{"no": i, "puan": p, "gerekce": "g"} for i, p in enumerate(puan, 1)] + [{"no": 10, "puan": 99}]
     adimlar = ["", json.dumps({"fikirler": ham}), '{"elenenler": [{"no": 5, "sebep": "klişe"}]}', json.dumps({"puanlar": puanlar})]
@@ -57,16 +57,25 @@ def test_onay_muduru(tmp_path, monkeypatch):
 def test_onay_yoksa_ertesi_gun_yeniden_dener(tmp_path, monkeypatch):
     monkeypatch.setattr(ayarlar, "VERI", tmp_path)
     t = 1_800_000_000
-    stok.otomatik_yaz(acik=True, son_denetim=t + stok.HAFTA)
+    stok.otomatik_yaz(acik=True, son_denetim=t + 9 * stok.GUN)
     cagri = []
     baslat = lambda: (cagri.append(1), True)[1]
     stok.otomatik_tur(t, baslat, None)
     with pytest.raises(ValueError):  # is "hata" ile biter, son_fikir ilerlemez
         stok.fikir_bitti(["", "bozuk", "bozuk", "bozuk"])
-    stok.otomatik_tur(t + 3600, baslat, None)
+    stok.otomatik_tur(t + 600, baslat, None)
     assert len(cagri) == 1
-    stok.otomatik_tur(t + stok.GUN, baslat, None)
+    stok.otomatik_tur(t + stok.YENIDEN_DENE, baslat, None)
     assert len(cagri) == 2
+
+
+def test_benzer_konular_elenir():
+    f = lambda b: {"konu": "k", "baslik": b, "prompt": "Soft studio scene with empty space and gentle light", "tur": "efekt", "oran": "1:1"}
+    yeni = ["Green Prism Light Effect on Dark Background", "Water Droplet on White Background", "Handmade Linen Envelope on Oak",
+            "Linen Envelope with Oak Leaf", "Soft Purple Gradient Background", "Copper Kettle on Slate"]
+    iyi, notlar = stok.fikir_suz([f(b) for b in yeni], {}, set(), ["Prism Light Effect on Dark Green", "Single Crystal Water Drop on White"],
+                                 ["Copper pot with steam and slate board on wooden kitchen table"])
+    assert [x["baslik"] for x in iyi] == ["Handmade Linen Envelope on Oak", "Copper Kettle on Slate"] and len(notlar) == 4
 
 
 def test_bozuk_json_satiri_isi_dusurmez():

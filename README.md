@@ -43,8 +43,9 @@ Klasör yolları `data/stok/ayar.json` ile değiştirilebilir (`yukleme`, isteğ
 2,5 dakikada yeniden açar. Windows Görev Zamanlayıcı'daki `AjanOfisi-Bekci` görevi bekçiyi 5 dakikada bir yoklar.
 
 - `HER_SEYI_BASLAT.bat`: her şeyi elle ayağa kaldırır. `OTOMATIGI_DURDUR.bat`: yeni program açılmasını durdurur.
-- Art Stock ekranındaki "Otomatik" kutusu açıkken ofis her hafta trend araştırır ve klasörü her gün denetler.
-  Onay Müdürü fikirleri puanlar; 7 ve üzeri alan en iyi 6 fikir kuyruğa girer. Hiçbiri onaylanmazsa ertesi gün yeniden denenir.
+- Art Stock ekranındaki "Otomatik" kutusu açıkken ofis her gün trend araştırır ve klasörü denetler.
+  Onay Müdürü fikirleri puanlar; 7 ve üzeri alan en iyi 6 fikir kuyruğa girer. Önceki fikirlere veya arşive benzeyen
+  konular elenir. Hiçbiri onaylanmazsa 6 saat sonra yeniden denenir.
 - Kayıtlar: `data/bekci.log`.
 
 ```json

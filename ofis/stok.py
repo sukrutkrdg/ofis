@@ -11,6 +11,7 @@ import re
 import shutil
 import threading
 import time
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timedelta
 from pathlib import Path
@@ -74,6 +75,26 @@ def konu_anahtari(baslik: str) -> str:
     """Ayni konunun isik/zaman ekleriyle cogaltilmis basliklarini birlestirir."""
     k = [w for w in re.findall(r"[a-z]+", baslik.lower()) if w not in DURAK]
     return " ".join(k[:4])
+
+
+# Basliklarda konuyu ayirt etmeyen sozcukler: "Prism on Dark Green" ile "Green Prism Light Effect" ayni konudur.
+GENEL = set("""a an and the of on in with for to from at by over under near into top down view up close closeup macro shot
+background backdrop texture pattern surface abstract minimalist minimal modern simple clean clear soft subtle fresh single
+effect light dark bright space copy text empty blank concept style design digital creative corporate professional
+white black grey gray blue green red pink purple yellow orange beige navy brown gold golden silver pastel warm cool cold
+neon colored color tone earth matte solid gradient glow beam day season spring summer autumn winter easter women womens
+mother mothers father fathers graduation sale promo ready natural organic rustic still life scene""".split())
+
+
+def konu_sozcukleri(baslik: str) -> set[str]:
+    k = {re.sub(r"(lets?|s|ic|y)$", "", w) for w in re.findall(r"[a-z0-9]{3,}", baslik.lower().replace("'s", "")) if w not in GENEL}
+    return {w for w in k if len(w) >= 3}
+
+
+def benzer_konu(a: set[str], b: set[str], siki: bool = False) -> bool:
+    """siki: kalabalik arsivle kiyasta tek tuk ortak sozcuk yeni konuyu elemesin."""
+    ortak = len(a & b)
+    return bool(ortak) and (ortak >= (3 if siki else 2) or ortak / len(a | b) >= (.6 if siki else .5))
 
 
 def olc(yol: Path, kucuk: Path) -> dict:
@@ -291,7 +312,6 @@ class Denetim:
 
 # ---------- ozet, onay, paket ----------
 def ozet() -> dict:
-    from collections import Counter
 
     kayit, adobe, karar = _oku("denetim.json", {}), _oku("adobe.json", {}), _oku("karar.json", {})
     ret = Counter(r["sebep"] for r in adobe.get("ret", []))
@@ -450,9 +470,10 @@ def json_bul(metin: str, anahtar: str) -> list:
     return v
 
 
-def fikir_suz(ham: list, elenen: dict[int, str], gecmis: set[str]) -> tuple[list[dict], list[str]]:
+def fikir_suz(ham: list, elenen: dict[int, str], gecmis: set[str], onceki: list[str] = (), arsiv: list[str] = ()) -> tuple[list[dict], list[str]]:
     """Denetcinin eledikleri + kodla kontrol edilen kurallar. Gecmisle ayni konu tekrar uretilmez."""
     iyi, notlar, gorulen = [], [], set(gecmis)
+    eski = [(b, konu_sozcukleri(b), False) for b in onceki] + [(b, konu_sozcukleri(b), True) for b in arsiv]
     for i, f in enumerate(ham, 1):
         if not isinstance(f, dict):
             continue
@@ -462,10 +483,16 @@ def fikir_suz(ham: list, elenen: dict[int, str], gecmis: set[str]) -> tuple[list
         neden = (elenen.get(i) or ("eksik alan" if not (konu and baslik and len(prompt) >= 40) else "")
                  or ("marka, logo veya sanatçı adı" if YASAK.search(prompt + " " + baslik) else "")
                  or ("bu konu daha önce üretildi" if anahtar in gorulen else ""))
+        sozcukler = konu_sozcukleri(baslik)
+        if not neden and not sozcukler:
+            neden = "konusu belirsiz, yalnızca renk ve zemin"
+        if not neden and (es := next((b for b, k, siki in eski if benzer_konu(sozcukler, k, siki)), "")):
+            neden = f"önceki bir konuya benziyor ({es})"
         if neden:
             notlar.append(f"{konu or i}: {neden}")
             continue
         gorulen.add(anahtar)
+        eski.append((baslik, sozcukler, False))
         iyi.append({"konu": konu, "baslik": baslik, "prompt": prompt[:900], "neden": str(f.get("neden") or "")[:300],
                     "puan": f.get("puan"), "gerekce": f.get("gerekce", ""),
                     "tur": f.get("tur") if f.get("tur") in TURLER else "fotograf",
@@ -495,7 +522,9 @@ def fikir_ekle(sonuclar: list[str]) -> str:
         if isinstance(f, dict):  # yazarin kendine verdigi puan sayilmaz
             f["puan"], f["gerekce"] = puanlar.get(i, (None, ""))
     with _kilit:
-        iyi, notlar = fikir_suz(ham, elenen, gecmis_konular())
+        iyi, notlar = fikir_suz(
+            ham, elenen, gecmis_konular(), [f["baslik"] for f in _oku("fikirler.json", [])],
+            [k["baslik"] for k in _oku("denetim.json", {}).values()])
         damga = datetime.now().strftime("%Y%m%d%H%M%S")
         _yaz("fikirler.json", [f | {"id": f"{damga}{i:02d}", "durum": "bekliyor"} for i, f in enumerate(iyi)]
              + _oku("fikirler.json", []))
@@ -522,7 +551,8 @@ def fikir_karar(kimlik: str, onay: bool) -> None:
 
 
 # ---------- otomatik duzen ----------
-HAFTA, GUN = 7 * 86400, 86400
+GUN = 86400
+FIKIR_ARASI, YENIDEN_DENE = GUN, GUN // 4
 ONAY_PUANI, EN_COK_ONAY = 7, 6
 
 
@@ -540,7 +570,7 @@ def otomatik_yaz(**degisen) -> dict:
 def otomatik_fikir_bitti(sonuclar: list[str]) -> str:
     """Onay Muduru'nun yeterli puan verdigi en iyi fikirleri uretime koyar, kalanini reddeder.
 
-    Hic fikir onaylanmazsa son_fikir ilerlemez; otomatik_tur ertesi gun yeniden dener.
+    Hic fikir onaylanmazsa son_fikir ilerlemez; otomatik_tur birkac saat sonra yeniden dener.
     """
     onceki = {f["id"] for f in _oku("fikirler.json", [])}
     fikir_ekle(sonuclar)
@@ -572,9 +602,9 @@ def otomatik_tur(simdi: float, fikir_baslat, denetim_baslat) -> None:
     o = otomatik()
     if not o["acik"]:
         return
-    if simdi - o["son_fikir"] >= HAFTA:
+    if simdi - o["son_fikir"] >= FIKIR_ARASI:
         if fikir_baslat():
-            otomatik_yaz(son_fikir=simdi - HAFTA + GUN)  # basarili bitince bugune cekilir
+            otomatik_yaz(son_fikir=simdi - FIKIR_ARASI + YENIDEN_DENE)  # basarili bitince bugune cekilir
     elif simdi - o["son_denetim"] >= GUN and denetim_baslat():
         otomatik_yaz(son_denetim=simdi)
 
@@ -588,17 +618,23 @@ def ekip_plani() -> tuple[ayarlar.Ekip, list[dict]]:
     gunler = "\n".join(f"- {t['ad']}: {t['tarih']} ({t['hafta']} hafta sonra)" for t in o["takvim"])
     satan = "\n".join(f"- {k['ad']} ({k['tur']}): {k['aciklama']}" for k in o["adobe"].get("cok_satan", {}).get("kaliplar", []))
     ret = ", ".join(f"{k}: {v}" for k, v in o["ret"].items())
-    onceki = "; ".join(f["konu"] for f in _oku("fikirler.json", [])[:25]) or "yok"
+    eski = [f["baslik"] for f in _oku("fikirler.json", [])[:60]]
+    onceki = "; ".join(eski) or "yok"
+    yorgun = ", ".join(w for w, _ in Counter(w for b in eski for w in konu_sozcukleri(b)).most_common(25)) or "yok"
     veri = f"ÇOK SATAN KALIPLAR:\n{satan or 'veri yok'}\n\nBİZİM RET SEBEPLERİMİZ: {ret or 'veri yok'}"
     return ekip, [
         {"ajan": "trend", "ozet": "Satacak temaları araştır", "girdiler": [], "cikti": "5 tema; her biri için hedef gün, alıcı ve görsel kalıbı",
          "gorev": f"Bugün {date.today().isoformat()}. Stok görsel alıcılarının önümüzdeki aylarda arayacağı 5 temayı seç. "
                   f"En fazla 3 web araması yap.\n\nHEDEF GÜNLER:\n{gunler}\n\n{veri}\n\n"
+                  f"ÖNCEKİ GÖRSELLER (bu konulara dönme): {onceki}\n\n"
                   "Her tema için: hedef gün, görseli kim ne için satın alır, hangi satan kalıba uyar. Doymuş klişelerden kaçın. "
-                  "En az 4 tema yukarıdaki HEDEF GÜNLERDEN birine bağlı olsun ve her tema farklı güne ait olsun."},
+                  "3 tema farklı birer HEDEF GÜNE bağlı olsun. 2 tema günlerden bağımsız olsun: web aramasında bulduğun, "
+                  "yükselen bir sektör, yaşam biçimi veya tasarım akımı. Her temanın başrolünde somut ve farklı bir nesne olsun."},
         {"ajan": "fikir", "ozet": "10 görsel fikri ve prompt yaz", "girdiler": [1], "cikti": 'Yalnızca JSON: {"fikirler": [...]}',
          "gorev": f"Temalardan tam 10 özgün görsel fikri çıkar. Her temadan 2 fikir; ikisi farklı obje, renk ve düzen kullansın.\n\n{veri}\n\n"
-                  f"DAHA ÖNCE ÖNERİLENLER (tekrarlama): {onceki}\n\n"
+                  f"DAHA ÖNCE ÖNERİLENLER (tekrarlama): {onceki}\n\nYORULMUŞ NESNELER (başrolde kullanma): {yorgun}\n\n"
+                  "Her fikrin başrolünde somut, adı başlıkta geçen ve diğerlerinden farklı bir nesne veya malzeme olsun; "
+                  "yalnızca renk, ışık veya gradyandan oluşan fikir yazma. "
                   "Kurallar: prompt İngilizce, 35-60 kelime, tek net sahne; zemin rengi, ışık, kadraj ve boş yazı alanının yeri belli olsun. "
                   "Yazı, rakam, logo, marka, gerçek kişi, gerçek yer ve sanatçı adı yok. İnsan ve el kullanma. "
                   "Üstünde yazı bulunan nesne (bilet, kitap, ekran, etiket, takvim, saat) kullanma. "
