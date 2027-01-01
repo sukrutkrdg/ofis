@@ -429,8 +429,22 @@ ORANLAR = ("16:9", "3:2", "1:1", "2:3", "9:16", "4:3")
 
 
 def json_bul(metin: str, anahtar: str) -> list:
+    """Modelin JSON listesini okur. Yerel model tek satirda tirnak hatasi yaparsa yalnizca o kayit None olur;
+    yeri korunur cunku diger adimlar fikirlere sira numarasiyla baglidir."""
     m = re.search(r"\{.*\}", metin or "", re.S)
-    v = json.loads(m.group())[anahtar] if m else None
+    try:
+        v = json.loads(m.group())[anahtar] if m else None
+    except (json.JSONDecodeError, KeyError):
+        v = []
+        for parca in re.findall(r"\{[^{}]*\}", m.group()) if f'"{anahtar}"' in m.group() else []:
+            # "gerekce": 'metin' -> "gerekce": "metin"
+            parca = re.sub(r"(:\s*)'(.*?)'?(\s*(?:,\s*\"\w+\"\s*:|\}))",
+                           lambda k: k[1] + json.dumps(k[2], ensure_ascii=False) + k[3], parca, flags=re.S)
+            try:
+                v.append(json.loads(parca))
+            except json.JSONDecodeError:
+                v.append(None)
+        v = v if any(v) else None
     if not isinstance(v, list):
         raise ValueError(f"Cevapta '{anahtar}' listesi yok")
     return v
@@ -467,7 +481,10 @@ def gecmis_konular() -> set[str]:
 def fikir_ekle(sonuclar: list[str]) -> str:
     ham = json_bul(sonuclar[1], "fikirler")
     elenen = {}
-    for e in json_bul(sonuclar[2], "elenenler"):
+    eleme = json_bul(sonuclar[2], "elenenler")
+    if None in eleme:  # hangi fikrin elendigi bilinmiyorsa hicbiri uretime gitmesin
+        raise ValueError("Kural Denetçisi'nin cevabı okunamadı")
+    for e in eleme:
         if isinstance(e, dict) and str(e.get("no", "")).isdigit():
             elenen[int(e["no"])] = str(e.get("sebep") or "denetçi eledi")
     puanlar = {}

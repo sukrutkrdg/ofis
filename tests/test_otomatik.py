@@ -69,6 +69,16 @@ def test_onay_yoksa_ertesi_gun_yeniden_dener(tmp_path, monkeypatch):
     assert len(cagri) == 2
 
 
+def test_bozuk_json_satiri_isi_dusurmez():
+    iyi = '{"no": 1, "puan": 8, "gerekce": "iyi"}'
+    tirnak = """{"no": 2, "puan": 5, "gerekce": 'Altın çerçeve' ve 'bej zemin' klişe.'}"""
+    v = stok.json_bul('{"puanlar": [' + iyi + "," + tirnak + ',{"no": 3, "puan": },' + iyi + "]}", "puanlar")
+    assert [x and x["puan"] for x in v] == [8, 5, None, 8] and "bej zemin" in v[1]["gerekce"]
+    for kotu in ("", "bozuk", '{"baska": [}'):
+        with pytest.raises(ValueError):
+            stok.json_bul(kotu, "puanlar")
+
+
 @pytest.mark.parametrize("son,saat,beklenen", [
     ("", "08:00", None), ("", "09:20", "2027-01-05 09:17"), ("2027-01-05 09:17", "12:00", None),
     ("2027-01-04 18:17", "23:00", "2027-01-05 18:17")])
