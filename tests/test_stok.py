@@ -106,11 +106,15 @@ def test_fikirler_ve_kuyruk(ortam):
     assert json.loads(ortam["kuyruk"].read_text(encoding="utf-8"))["baslik"] == "Pastel eggs on linen"
 
 
-def test_yardimcilar():
+def test_yardimcilar(ortam, monkeypatch):
     assert stok.temiz_baslik("Linen eye pillow dried lavender sachet and herbal balm on") == "Linen eye pillow dried lavender sachet and herbal balm"
     assert stok.temiz_etiket(["Design", "Red silk", "red silk", "bow."]) == ["red silk", "bow"]
     assert stok.paskalya(2027) == date(2027, 3, 28)
     t = {x["ad"]: x["tarih"] for x in stok.takvim(date(2026, 12, 30))}
     assert t["Anneler Günü"] == "2027-05-09" and t["Babalar Günü"] == "2027-06-20" and "Sevgililer Günü" not in t
+    monkeypatch.setattr(stok, "_ara", lambda tur, sorgu: [{"sorgu": sorgu, "baslik": "Blacksmithing revival", "ozet": "o", "adres": ""}])
     ekip, plan = stok.ekip_plani()
+    assert "Blacksmithing revival" in plan[0]["gorev"] and len(stok._oku("trend.json", {})["sonuclar"]) == 5
+    monkeypatch.setattr(stok, "_ara", lambda tur, sorgu: [])
+    assert "Arama sonuç vermedi" in stok.ekip_plani()[1][0]["gorev"]
     assert {p["ajan"] for p in plan} == {a.id for a in ekip.ajanlar}

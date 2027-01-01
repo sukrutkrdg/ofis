@@ -11,7 +11,6 @@ ajanlar:
     rol: Stok Görsel Trend Araştırmacısı
     hedef: Alıcıların yakında arayacağı temaları, satış kalıplarına dayanarak bulmak
     gecmis: Güzel görüntüyü değil satın alınma sebebini ararsın. Bulamadığın veriyi uydurmazsın.
-    araclar: [web_ara]
   - id: fikir
     ad: Fikir ve Prompt Yazarı
     simge: "💡"
